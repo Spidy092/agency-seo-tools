@@ -1059,3 +1059,40 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
     width: 44px;
     height: 44px;
 }
+
+/* Design review F-005: empty data is a compact state, not a full-height
+   placeholder panel. Preserve the explanation while returning attention to
+   the next available action. */
+.pd-section-flex .pd-empty-block,
+.pd-section-fixed .pd-empty-block,
+.pd-gsc-card .pd-empty-block {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 0;
+    padding: 10px 0;
+    text-align: left;
+    line-height: 1.45;
+}
+
+.pd-section-flex .pd-empty-block i,
+.pd-section-fixed .pd-empty-block i,
+.pd-gsc-card .pd-empty-block i {
+    flex: 0 0 auto;
+    margin: 0;
+}
+
+.pd-gsc-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    flex-wrap: wrap;
+}
+
+.pd-gsc-env-note {
+    margin: 0;
+    max-width: 340px;
+    text-align: left;
+}
