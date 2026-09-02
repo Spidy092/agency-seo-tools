@@ -85,6 +85,20 @@ function pdSetText(selector, value) {
     if (element) element.textContent = value;
 }
 
+function pdNormalizeAuditAction(action) {
+    const title = String(action?.title || '');
+    if (!/score\s+is\s+null\/100/i.test(title)) return action;
+
+    const isTechnical = /technical/i.test(title);
+    return {
+        ...action,
+        title: isTechnical ? 'Technical SEO score not available' : 'On-page SEO score not available',
+        detail: isTechnical
+            ? 'Run a technical SEO audit to surface crawl, index, and sitemap issues.'
+            : 'Run an on-page analysis to surface title, meta, heading, and content issues.',
+    };
+}
+
 function pdSetHtml(selector, value) {
     const element = document.querySelector(selector);
     if (element) element.innerHTML = value;
@@ -129,7 +143,7 @@ function renderPdSummary(data) {
     pdSetText('#pdStatTop10', pdFormatNumber(s.top10));
     pdSetText('#pdStatAvg', s.avgPosition === null || s.avgPosition === undefined ? '—' : Number(s.avgPosition).toFixed(1));
     const tech = data.technical;
-    pdSetText('#pdStatTech', tech && tech.score !== null && tech.score !== undefined ? `${tech.score}` : '—');
+    pdSetText('#pdStatTech', tech && tech.score !== null && tech.score !== undefined ? `${tech.score}` : 'Not scored');
     pdSetText('#pdStatVolume', pdFormatNumber(s.totalSearchVolume));
     pdSetText('#pdStatAlerts', pdFormatNumber(data.alerts?.unreadCount || 0));
     pdSetText('#pdStatGscClicks', data.gsc ? pdFormatNumber(data.gsc.clicks || 0) : '—');
@@ -235,7 +249,7 @@ function renderPdTechnical(data) {
                 </svg>
                 <div class="pd-tech-number">
                     <strong>${score === null ? '—' : score}</strong>
-                    <small>/100</small>
+                    <small>${score === null ? 'Not scored' : '/100'}</small>
                 </div>
             </div>
             <div class="pd-tech-info">
@@ -1037,7 +1051,7 @@ function pdRenderAuditPanel(audit, fallbackMessage) {
     const summary = audit.summary || {};
     const score = summary.score;
     const headline = summary.headline || 'Audit complete';
-    const actions = summary.actions || [];
+    const actions = (summary.actions || []).map(pdNormalizeAuditAction);
     const scoreClass = score == null ? '' : (score >= 80 ? 'good' : score >= 60 ? 'ok' : 'bad');
 
     panel.style.display = '';
@@ -1046,7 +1060,7 @@ function pdRenderAuditPanel(audit, fallbackMessage) {
             <div class="pd-audit-headline">
                 <div class="pd-audit-score ${scoreClass}">
                     <div class="pd-audit-score-num">${score != null ? score : '—'}</div>
-                    <div class="pd-audit-score-label">/ 100</div>
+                    <div class="pd-audit-score-label">${score != null ? '/ 100' : 'Not scored'}</div>
                 </div>
                 <div class="pd-audit-headline-text">
                     <h3>${pdEscape(headline)}</h3>
@@ -1295,4 +1309,3 @@ async function pdRetryAudit(auditId) {
         alert('Retry failed: ' + err.message);
     }
 }
-
