@@ -958,6 +958,7 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
     --primary-glow: rgba(224, 122, 79, 0.28);
 }
 
+.card-header h2,
 .card-header h3,
 .pdh-eyebrow,
 .pd-section h3,
