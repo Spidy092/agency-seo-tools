@@ -1040,3 +1040,22 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
     -webkit-box-shadow: 0 0 0 1000px var(--ed-surface) inset !important;
     box-shadow: 0 0 0 1000px var(--ed-surface) inset !important;
 }
+
+/* Design review F-004: every persistent navigation and utility control gets
+   a comfortable hit area while keeping its iconography and type compact. */
+.sidebar-collapse-btn,
+.nav-group-header,
+.nav-item,
+.search-bar-container,
+.icon-btn,
+.ed-icon-button {
+    min-width: 44px;
+    min-height: 44px;
+}
+
+.sidebar-collapse-btn,
+.icon-btn,
+.ed-icon-button {
+    width: 44px;
+    height: 44px;
+}
