@@ -943,3 +943,60 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
         grid-column: auto;
     }
 }
+
+/* Design review F-001: legacy page modules inherit the Evidence Desk palette.
+   Copper carries interaction and emphasis; green, amber, and red remain
+   reserved for status. */
+:root {
+    --primary-light: #d98b6b;
+    --primary-glow: rgba(183, 85, 44, 0.24);
+}
+
+[data-theme="dark"] {
+    --primary-light: #f0a080;
+    --primary-glow: rgba(224, 122, 79, 0.28);
+}
+
+.card-header h3,
+.pdh-eyebrow,
+.pd-section h3,
+.pd-section h3 i,
+.pd-gsc-card .card-header h3,
+.pd-movement-card .card-header h3,
+.pd-keywords-card .card-header h3,
+.pd-competitors-card .card-header h3,
+.pd-tech-card .card-header h3,
+.pd-actions-card .card-header h3 {
+    color: var(--ed-copper-dark) !important;
+}
+
+.pd-stat-icon.purple,
+.stat-icon.purple {
+    background: var(--ed-copper);
+}
+
+.pd-stat-icon.teal,
+.stat-icon.teal {
+    background: var(--ed-green);
+}
+
+.pd-change.new,
+.pd-intent-tag,
+.pd-intent-tag.informational,
+.pd-severity.medium,
+.pd-alert-icon.new_ranking {
+    background: rgba(183, 85, 44, 0.10);
+    border-color: rgba(183, 85, 44, 0.22);
+    color: var(--ed-copper-dark);
+}
+
+.ap-header,
+.po-header,
+.project-dashboard-header {
+    background: var(--ed-surface);
+}
+
+.sitemap-hero {
+    background: var(--ed-ink);
+    box-shadow: 0 10px 26px rgba(29, 36, 32, 0.14);
+}

@@ -1865,8 +1865,8 @@ function renderAdvancedResearchResults(data) {
     if (data.intent) {
         $('#intentSection').style.display = 'block';
         const intentColors = {
-            informational: '#3b82f6',
-            navigational: '#8b5cf6',
+            informational: 'var(--ed-muted)',
+            navigational: 'var(--ed-copper)',
             commercial: '#f59e0b',
             transactional: '#10b981'
         };
@@ -2063,8 +2063,8 @@ function renderRelatedKeywordsTable(page = 1) {
     const chunk = PG.related.data.slice(start, end);
     
     const intentColors = {
-        informational: '#3b82f6',
-        navigational: '#8b5cf6',
+        informational: 'var(--ed-muted)',
+        navigational: 'var(--ed-copper)',
         commercial: '#f59e0b',
         transactional: '#10b981'
     };
