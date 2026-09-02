@@ -92,6 +92,7 @@ const commandPages = [
 document.addEventListener('DOMContentLoaded', () => {
     initSidebarGroups();
     initSidebarCollapse();
+    initWorkspaceSwitcher();
     initCommandPalette();
     initDarkMode();
     initNavigation();
@@ -213,6 +214,249 @@ function initSidebarCollapse() {
         btn.setAttribute('aria-expanded', String(!willCollapse));
         btn.setAttribute('aria-label', willCollapse ? 'Expand sidebar' : 'Collapse sidebar');
     });
+}
+
+// ─── Workspace Switcher ───
+let currentWorkspaceState = { type: 'agency', id: null, name: 'Agency workspace' };
+
+function initWorkspaceSwitcher() {
+    const wrapper = $('#workspaceSwitcherWrapper');
+    const switcherBtn = $('#workspaceSwitcherBtn');
+    const dropdown = $('#workspaceDropdownMenu');
+    const agencyNameEl = $('#wsAgencyName');
+    const agencyRoleEl = $('#wsCurrentRole');
+    const clientsListEl = $('#wsClientsList');
+    const searchWrap = $('#wsSearchWrap');
+    const searchInput = $('#wsClientSearchInput');
+    const agencyItem = $('#wsAgencyItem');
+    const addClientBtn = $('#wsAddClientBtn');
+    const switcherText = $('#workspaceSwitcherText');
+    const switcherMark = $('#workspaceSwitcherMark');
+
+    if (!switcherBtn || !dropdown) return;
+
+    let clientsCache = [];
+    let agencyInfo = null;
+
+    function getInitials(name) {
+        if (!name) return 'ED';
+        const parts = name.trim().split(/\s+/);
+        if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+        return name.slice(0, 2).toUpperCase();
+    }
+
+    function toggleDropdown(forceState) {
+        const isCurrentlyOpen = dropdown.style.display !== 'none';
+        const shouldOpen = forceState !== undefined ? forceState : !isCurrentlyOpen;
+
+        if (shouldOpen) {
+            dropdown.style.display = 'flex';
+            switcherBtn.setAttribute('aria-expanded', 'true');
+            loadWorkspaceData();
+        } else {
+            dropdown.style.display = 'none';
+            switcherBtn.setAttribute('aria-expanded', 'false');
+            if (searchInput) searchInput.value = '';
+        }
+    }
+
+    async function loadWorkspaceData() {
+        // 1. Fetch agency info if not loaded
+        try {
+            if (!agencyInfo) {
+                const res = await fetch(`${API_BASE}/api/agency/current`);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.agency) {
+                        agencyInfo = data.agency;
+                        if (agencyNameEl) agencyNameEl.textContent = agencyInfo.name || 'Agency workspace';
+                        if (agencyRoleEl) agencyRoleEl.textContent = data.role ? data.role.toUpperCase() : 'AGENCY';
+                        if (currentWorkspaceState.type === 'agency' && agencyInfo.name) {
+                            currentWorkspaceState.name = agencyInfo.name;
+                            updateSwitcherButton();
+                        }
+                    }
+                }
+            }
+        } catch (err) {
+            if (agencyNameEl) agencyNameEl.textContent = 'Agency workspace';
+        }
+
+        // 2. Fetch clients
+        try {
+            const res = await fetch(`${API_BASE}/api/clients`);
+            if (res.ok) {
+                const data = await res.json();
+                clientsCache = data.clients || [];
+                renderClientsInDropdown(clientsCache);
+            }
+        } catch (err) {
+            if (clientsListEl) {
+                clientsListEl.innerHTML = '<div class="ed-ws-empty"><small>Could not load clients</small></div>';
+            }
+        }
+    }
+
+    function renderClientsInDropdown(clients) {
+        if (!clientsListEl) return;
+
+        if (searchWrap) {
+            searchWrap.style.display = clients.length >= 4 ? 'flex' : 'none';
+        }
+
+        if (!clients.length) {
+            clientsListEl.innerHTML = `
+                <div class="ed-ws-empty">
+                    <small>No client workspaces yet</small>
+                </div>
+            `;
+            return;
+        }
+
+        const filterVal = (searchInput?.value || '').toLowerCase().trim();
+        const filtered = filterVal
+            ? clients.filter(c => c.name.toLowerCase().includes(filterVal) || (c.industry && c.industry.toLowerCase().includes(filterVal)))
+            : clients;
+
+        if (!filtered.length) {
+            clientsListEl.innerHTML = '<div class="ed-ws-empty"><small>No matching clients</small></div>';
+            return;
+        }
+
+        clientsListEl.innerHTML = filtered.map(c => {
+            const isActive = currentWorkspaceState.type === 'client' && currentWorkspaceState.id === c.id;
+            const initials = getInitials(c.name);
+            return `
+                <button type="button" class="ed-ws-item ${isActive ? 'active' : ''}" role="menuitem" data-client-id="${c.id}" data-client-name="${escapeHtml(c.name)}">
+                    <span class="ed-ws-icon client">${escapeHtml(initials)}</span>
+                    <div class="ed-ws-details">
+                        <strong>${escapeHtml(c.name)}</strong>
+                        <small>${escapeHtml(c.industry || (c.project_count ? `${c.project_count} projects` : 'Client workspace'))}</small>
+                    </div>
+                    <i class="fas fa-check ed-ws-active-check" aria-hidden="true"></i>
+                </button>
+            `;
+        }).join('');
+
+        // Attach click listeners to client items
+        clientsListEl.querySelectorAll('.ed-ws-item[data-client-id]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const clientId = btn.dataset.clientId;
+                const clientName = btn.dataset.clientName;
+                switchWorkspace('client', clientId, clientName);
+            });
+        });
+    }
+
+    function updateSwitcherButton() {
+        if (currentWorkspaceState.type === 'agency') {
+            if (switcherMark) {
+                switcherMark.textContent = 'ED';
+                switcherMark.style.background = 'var(--ed-copper)';
+            }
+            if (switcherText) {
+                switcherText.innerHTML = `<strong>${escapeHtml(currentWorkspaceState.name || 'Agency workspace')}</strong><small>All clients</small>`;
+            }
+            if (agencyItem) agencyItem.classList.add('active');
+        } else {
+            const initials = getInitials(currentWorkspaceState.name);
+            if (switcherMark) {
+                switcherMark.textContent = initials;
+                switcherMark.style.background = 'var(--ed-green)';
+            }
+            if (switcherText) {
+                switcherText.innerHTML = `<strong>${escapeHtml(currentWorkspaceState.name)}</strong><small>Client workspace</small>`;
+            }
+            if (agencyItem) agencyItem.classList.remove('active');
+        }
+    }
+
+    function switchWorkspace(type, id, name) {
+        if (type === 'agency') {
+            currentWorkspaceState = {
+                type: 'agency',
+                id: null,
+                name: agencyInfo?.name || 'Agency workspace'
+            };
+            updateSwitcherButton();
+            toggleDropdown(false);
+            navigateTo('dashboard');
+        } else if (type === 'client') {
+            currentWorkspaceState = {
+                type: 'client',
+                id: id,
+                name: name
+            };
+            updateSwitcherButton();
+            toggleDropdown(false);
+            
+            // If selectSeoClient is available, select it in the Clients tab
+            if (typeof selectSeoClient === 'function') {
+                selectSeoClient(id);
+            }
+            // Navigate to client workspace
+            navigateTo('clients');
+        }
+    }
+
+    // Toggle on switcher button click
+    switcherBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleDropdown();
+    });
+
+    // Close on click outside
+    document.addEventListener('click', (e) => {
+        if (dropdown.style.display !== 'none' && !wrapper?.contains(e.target)) {
+            toggleDropdown(false);
+        }
+    });
+
+    // Close on Escape key
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && dropdown.style.display !== 'none') {
+            toggleDropdown(false);
+            switcherBtn.focus();
+        }
+    });
+
+    // Agency overview option
+    agencyItem?.addEventListener('click', () => {
+        switchWorkspace('agency');
+    });
+
+    // Add new client button
+    addClientBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleDropdown(false);
+        navigateTo('clients');
+        // Reset client wizard to step 1
+        const idInput = $('#clientIdInput');
+        if (idInput) idInput.value = '';
+        const nameInput = $('#clientNameInput');
+        if (nameInput) {
+            nameInput.value = '';
+            nameInput.focus();
+        }
+        $('#clientWebsiteInput') && ($('#clientWebsiteInput').value = '');
+        $('#clientIndustryInput') && ($('#clientIndustryInput').value = '');
+        $('#clientLocationsInput') && ($('#clientLocationsInput').value = '');
+        $('#clientCompetitorsInput') && ($('#clientCompetitorsInput').value = '');
+        $('#clientServicesInput') && ($('#clientServicesInput').value = '');
+        $('#clientAudienceInput') && ($('#clientAudienceInput').value = '');
+        $('#clientGoalsInput') && ($('#clientGoalsInput').value = '');
+    });
+
+    // Client search filter input
+    searchInput?.addEventListener('input', () => {
+        renderClientsInDropdown(clientsCache);
+    });
+
+    // Expose for external calls
+    window.switchWorkspace = switchWorkspace;
+    window.refreshWorkspaceSwitcher = loadWorkspaceData;
 }
 
 // ─── Mobile Sidebar ───
@@ -494,6 +738,17 @@ function initNavigation() {
             const page = link.dataset.page;
             if (page) navigateTo(page);
         });
+    });
+
+    // Delegated data-page handler for dashboard and generic CTA buttons
+    document.addEventListener('click', (e) => {
+        const target = e.target.closest('[data-page]');
+        if (!target || target.closest('.nav-item') || target.closest('.view-all') || target.classList.contains('pg-btn')) return;
+        const page = target.dataset.page;
+        if (page) {
+            e.preventDefault();
+            navigateTo(page);
+        }
     });
 
     // Logout button handler
@@ -3930,6 +4185,7 @@ async function loadSeoClients() {
         seoClientsCache = data.clients || [];
         renderSeoClients(seoClientsCache);
         populateClientSelect();
+        window.refreshWorkspaceSwitcher?.();
 
         const selectedClientId = $('#projectClientSelect')?.value || seoClientsCache[0]?.id || '';
         if (selectedClientId) {
