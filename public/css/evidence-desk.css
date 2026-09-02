@@ -1001,3 +1001,42 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
     background: var(--ed-ink);
     box-shadow: 0 10px 26px rgba(29, 36, 32, 0.14);
 }
+
+/* Design review F-003: analyzer fields are controls, not placeholders. Keep
+   their surface and text legible in both themes, including browser autofill. */
+.onpage-input-row input,
+.onpage-input-row select,
+#onpage-html-input,
+.technical-input-row input,
+.technical-input-row select,
+.pdh-controls select,
+.po-form-card input,
+.po-form-card select,
+.form-group input,
+.form-group select,
+.form-group textarea,
+.form-control {
+    background-color: var(--ed-surface) !important;
+    color: var(--ed-ink) !important;
+    border-color: var(--ed-line) !important;
+}
+
+.onpage-input-row input::placeholder,
+#onpage-html-input::placeholder,
+.technical-input-row input::placeholder,
+.po-form-card input::placeholder,
+.form-group input::placeholder,
+.form-group textarea::placeholder,
+.form-control::placeholder {
+    color: var(--ed-muted) !important;
+    opacity: 1;
+}
+
+.onpage-input-row input:-webkit-autofill,
+.technical-input-row input:-webkit-autofill,
+.form-group input:-webkit-autofill,
+.form-control:-webkit-autofill {
+    -webkit-text-fill-color: var(--ed-ink) !important;
+    -webkit-box-shadow: 0 0 0 1000px var(--ed-surface) inset !important;
+    box-shadow: 0 0 0 1000px var(--ed-surface) inset !important;
+}
