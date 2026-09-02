@@ -1,0 +1,30 @@
+{
+  "projectId": "11475557801860041328",
+  "title": "SEO Agency OS — Evidence Workspace",
+  "designSystem": {
+    "assetId": "2de781c96b514f54bed5d6dcd083409d",
+    "name": "The Evidence Desk",
+    "summary": "Project-first SEO analyst workbench with source-backed evidence, explicit freshness states, restrained paper-and-ink surfaces, copper action accent, and responsive evidence drawers."
+  },
+  "screens": [
+    {
+      "id": "9cc9c467a1cf4d3ebf9012f0c32e9bfa",
+      "title": "Project Overview — SEO Agency OS",
+      "deviceType": "DESKTOP",
+      "localReference": ".stitch/designs/project-overview/project-overview.png"
+    },
+    {
+      "id": "f369ff14915b43d9ba759e700c643cd6",
+      "title": "Report Workspace — SEO Agency OS",
+      "deviceType": "DESKTOP",
+      "localReference": ".stitch/designs/report-workspace/report-workspace.png"
+    },
+    {
+      "id": "0fef345d74ba48fda3cf5d5125557809",
+      "title": "Report Workspace (Mobile) — SEO Agency OS",
+      "deviceType": "MOBILE",
+      "localReference": ".stitch/designs/report-workspace-mobile/report-workspace-mobile.png"
+    }
+  ],
+  "dataIntegrityNote": "Generated screens are layout references only. Their sample metrics, dates, names, and URLs must never be copied into production data."
+}

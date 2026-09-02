@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Report Workspace (Mobile) - SEO Agency OS</title>
+<!-- Fonts & Icons -->
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=Plus+Jakarta+Sans:wght@400;500;650;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<!-- Tailwind CSS -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+        tailwind.config = {
+          darkMode: "class",
+          theme: {
+            extend: {
+              "colors": {
+                      "on-primary-fixed-variant": "#7e2c03",
+                      "inverse-surface": "#392e2a",
+                      "primary-container": "#b7552c",
+                      "warning-ochre": "#966617",
+                      "on-error": "#ffffff",
+                      "secondary": "#59605b",
+                      "on-tertiary-fixed-variant": "#004e5f",
+                      "primary-fixed-dim": "#ffb59a",
+                      "inverse-primary": "#ffb59a",
+                      "on-primary-container": "#fff6f4",
+                      "primary-fixed": "#ffdbce",
+                      "surface": "#fff8f6",
+                      "surface-tint": "#9e421b",
+                      "surface-container-highest": "#f2ded8",
+                      "error-brick": "#A43D35",
+                      "surface-variant": "#f2ded8",
+                      "structural-line": "#D9DDD5",
+                      "surface-container-lowest": "#ffffff",
+                      "surface-container-high": "#f8e4de",
+                      "on-secondary": "#ffffff",
+                      "secondary-container": "#dae2db",
+                      "outline-variant": "#ddc1b7",
+                      "surface-bright": "#fff8f6",
+                      "on-secondary-container": "#5d645f",
+                      "surface-container": "#fdeae3",
+                      "on-surface": "#231916",
+                      "tertiary-fixed": "#b3ebff",
+                      "on-tertiary-container": "#edfaff",
+                      "surface-container-low": "#fff1ec",
+                      "paper-canvas": "#F6F5F0",
+                      "on-primary": "#ffffff",
+                      "primary": "#973e16",
+                      "outline": "#89726a",
+                      "on-secondary-fixed": "#161d19",
+                      "quiet-moss": "#66706A",
+                      "success-green": "#28704D",
+                      "inverse-on-surface": "#ffede7",
+                      "tertiary-container": "#007c96",
+                      "clean-surface": "#FFFFFF",
+                      "on-surface-variant": "#56423b",
+                      "secondary-fixed": "#dde4de",
+                      "surface-dim": "#e9d6d0",
+                      "on-secondary-fixed-variant": "#414844",
+                      "on-primary-fixed": "#370e00",
+                      "on-tertiary": "#ffffff",
+                      "error": "#ba1a1a",
+                      "tertiary-fixed-dim": "#79d3ef",
+                      "secondary-fixed-dim": "#c1c8c2",
+                      "on-background": "#231916",
+                      "on-error-container": "#93000a",
+                      "background": "#fff8f6",
+                      "tertiary": "#006277",
+                      "on-tertiary-fixed": "#001f27",
+                      "error-container": "#ffdad6"
+              },
+              "borderRadius": {
+                      "DEFAULT": "0.125rem",
+                      "lg": "0.25rem",
+                      "xl": "0.5rem",
+                      "full": "0.75rem"
+              },
+              "spacing": {
+                      "max-width": "1280px",
+                      "unit": "4px",
+                      "gutter": "1.5rem",
+                      "margin-mobile": "1rem",
+                      "rail-width": "240px"
+              },
+              "fontFamily": {
+                      "label-md": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "body-lg": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "headline-lg": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "body-md": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "headline-md": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "label-sm": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "data-mono-sm": [
+                              "IBM Plex Mono"
+                      ],
+                      "data-mono": [
+                              "IBM Plex Mono"
+                      ],
+                      "headline-sm": [
+                              "Plus Jakarta Sans"
+                      ]
+              },
+              "fontSize": {
+                      "label-md": [
+                              "13px",
+                              {
+                                      "lineHeight": "18px",
+                                      "fontWeight": "500"
+                              }
+                      ],
+                      "body-lg": [
+                              "16px",
+                              {
+                                      "lineHeight": "24px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "headline-lg": [
+                              "32px",
+                              {
+                                      "lineHeight": "40px",
+                                      "letterSpacing": "-0.02em",
+                                      "fontWeight": "700"
+                              }
+                      ],
+                      "body-md": [
+                              "15px",
+                              {
+                                      "lineHeight": "22px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "headline-md": [
+                              "24px",
+                              {
+                                      "lineHeight": "32px",
+                                      "letterSpacing": "-0.01em",
+                                      "fontWeight": "650"
+                              }
+                      ],
+                      "label-sm": [
+                              "12px",
+                              {
+                                      "lineHeight": "16px",
+                                      "fontWeight": "500"
+                              }
+                      ],
+                      "data-mono-sm": [
+                              "13px",
+                              {
+                                      "lineHeight": "18px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "data-mono": [
+                              "14px",
+                              {
+                                      "lineHeight": "20px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "headline-sm": [
+                              "18px",
+                              {
+                                      "lineHeight": "24px",
+                                      "fontWeight": "650"
+                              }
+                      ]
+              }
+      },
+          },
+        }
+      </script>
+<style>
+          .material-symbols-outlined {
+              font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+          }
+          .material-symbols-outlined[data-weight="fill"] {
+              font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+          }
+      </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-paper-canvas text-on-surface font-body-md antialiased overflow-x-hidden pb-20">
+<!-- TopAppBar -->
+<header class="bg-surface dark:bg-surface-dim border-b border-structural-line dark:border-outline-variant docked full-width top-0 z-40 sticky">
+<div class="flex justify-between items-center px-margin-mobile h-14 w-full">
+<div class="flex items-center gap-3">
+<button class="text-primary dark:text-primary-fixed-dim hover:bg-surface-container-low transition-colors rounded-full p-2 active:translate-y-px duration-100 min-h-[44px] min-w-[44px] flex items-center justify-center">
+<span class="material-symbols-outlined" data-icon="menu">menu</span>
+</button>
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Client OS</span>
+<h1 class="font-headline-sm text-headline-sm text-primary dark:text-primary-fixed-dim font-bold truncate max-w-[180px]">Q4 Organic Strategy Review</h1>
+</div>
+</div>
+<div class="flex items-center gap-2">
+<span class="bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm px-2 py-1 rounded">Draft</span>
+<button class="text-on-primary bg-primary hover:bg-surface-tint active:translate-y-px duration-100 font-label-md text-label-md px-4 py-2 rounded min-h-[44px] flex items-center gap-2">
+<span class="material-symbols-outlined text-[18px]">file_download</span>
+<span>Export</span>
+</button>
+</div>
+</div>
+</header>
+<main class="w-full flex flex-col pt-4">
+<!-- Readiness Warning -->
+<div class="px-margin-mobile mb-6">
+<div class="bg-error-container border border-error-brick rounded p-4 flex flex-col gap-3">
+<div class="flex items-start gap-2 text-on-error-container">
+<span class="material-symbols-outlined text-error-brick">warning</span>
+<span class="font-label-md text-label-md mt-0.5">3 sources require attention before delivery</span>
+</div>
+<a class="text-primary font-label-md text-label-md underline hover:text-surface-tint w-fit" href="#">Resolve All</a>
+</div>
+</div>
+<!-- 1. Executive Summary -->
+<section class="px-margin-mobile mb-8">
+<h2 class="font-headline-md text-headline-md mb-3 border-b border-structural-line pb-2">Executive Summary</h2>
+<div class="bg-clean-surface border border-structural-line p-4 rounded text-on-surface-variant">
+<p>Despite algorithmic volatility in late Q3, the core strategy remained resilient. Focus shifts towards technical debt recovery and targeted backlink acquisition to solidify top 3 positions for high-intent head terms.</p>
+</div>
+</section>
+<!-- 2. Organic Search Performance -->
+<section class="px-margin-mobile mb-8">
+<h2 class="font-headline-md text-headline-md mb-3 border-b border-structural-line pb-2">Organic Search Performance</h2>
+<div class="bg-clean-surface border border-structural-line rounded overflow-hidden mb-4">
+<div class="p-4 border-b border-structural-line flex justify-between items-center bg-surface-bright">
+<span class="font-label-md text-label-md text-on-surface-variant">Total Clicks</span>
+<span class="font-data-mono text-data-mono text-on-surface">42,851</span>
+</div>
+<div class="p-4 flex flex-col gap-3">
+<div class="flex justify-between items-center text-sm">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-error-brick"></span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Unavailable</span>
+</div>
+<div class="flex items-center gap-3 font-label-sm text-label-sm text-on-surface-variant">
+<span>Source: GSC</span>
+<span class="flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">autorenew</span> Fresh</span>
+</div>
+</div>
+<button class="w-full border border-structural-line text-on-surface bg-surface hover:bg-surface-container-low active:translate-y-px duration-100 font-label-md text-label-md py-2 rounded min-h-[44px]">
+                        View Evidence
+                    </button>
+</div>
+</div>
+<div class="bg-surface-container-high border-l-4 border-error-brick p-4 rounded-r">
+<p class="font-body-md text-on-surface-variant mb-2">YoY data missing. Historical pipeline interrupted.</p>
+<a class="text-primary font-label-md text-label-md underline hover:text-surface-tint" href="#">Connect GSC 2022 data</a>
+</div>
+</section>
+<!-- 3. Technical Health -->
+<section class="px-margin-mobile mb-8">
+<h2 class="font-headline-md text-headline-md mb-3 border-b border-structural-line pb-2">Technical Health</h2>
+<div class="bg-clean-surface border border-structural-line rounded overflow-hidden mb-4">
+<div class="p-4 border-b border-structural-line flex justify-between items-center bg-surface-bright">
+<span class="font-label-md text-label-md text-on-surface-variant">Desktop Primary</span>
+<span class="font-data-mono text-data-mono text-on-surface"></span>
+</div>
+<div class="p-4 flex flex-col gap-3">
+<div class="flex justify-between items-center text-sm">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-warning-ochre"></span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Partial</span>
+</div>
+<div class="flex items-center gap-3 font-label-sm text-label-sm text-on-surface-variant">
+<span>Source: Crawl</span>
+</div>
+</div>
+<button class="w-full border border-structural-line text-on-surface bg-surface hover:bg-surface-container-low active:translate-y-px duration-100 font-label-md text-label-md py-2 rounded min-h-[44px]">
+                        View Evidence
+                    </button>
+</div>
+</div>
+<div class="bg-surface-container-high border-l-4 border-warning-ochre p-4 rounded-r">
+<p class="font-body-md text-on-surface-variant mb-2">Crawl budget exhausted before complete discovery.</p>
+<a class="text-primary font-label-md text-label-md underline hover:text-surface-tint" href="#">Resolve source</a>
+</div>
+</section>
+<!-- 4. Keyword Visibility -->
+<section class="px-margin-mobile mb-8">
+<h2 class="font-headline-md text-headline-md mb-3 border-b border-structural-line pb-2">Keyword Visibility</h2>
+<p class="text-on-surface-variant italic">Data resolving...</p>
+</section>
+<!-- 5. Recommended Work -->
+<section class="px-margin-mobile mb-8">
+<h2 class="font-headline-md text-headline-md mb-3 border-b border-structural-line pb-2">Recommended Work</h2>
+<div class="bg-clean-surface border border-structural-line rounded p-4 flex flex-col gap-4">
+<div>
+<h3 class="font-label-md text-label-md text-on-surface mb-1">Finding: 404 Spike on /blog/</h3>
+<div class="flex items-center gap-3 font-label-sm text-label-sm text-on-surface-variant">
+<span>Source: Crawl</span>
+<span class="w-1 h-1 bg-structural-line rounded-full"></span>
+<span>214 URLs affected</span>
+</div>
+</div>
+<button class="w-full bg-primary-container text-on-primary-container hover:bg-surface-tint active:translate-y-px duration-100 font-label-md text-label-md py-2 rounded min-h-[44px]">
+                    Create Task
+                </button>
+</div>
+</section>
+</main>
+<!-- BottomNavBar (Semantic Shell Rule applied - Not rendered as this is a workspace/transactional view focused on the document) -->
+</body></html>
