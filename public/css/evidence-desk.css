@@ -1061,6 +1061,39 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
     height: 44px;
 }
 
+.btn,
+.ed-button,
+.ed-button-small,
+.onpage-filter-btn,
+.onpage-export-btn,
+.sitemap-tab,
+.sitemap-result-tab,
+.checkbox-label,
+.checkbox-inline,
+.sitemap-check {
+    min-height: 44px;
+}
+
+.checkbox-label,
+.checkbox-inline,
+.sitemap-check {
+    display: inline-flex;
+    align-items: center;
+}
+
+.ed-field input,
+.ed-field select,
+.ed-field textarea,
+.technical-history-wrapper select {
+    min-height: 44px;
+}
+
+.ed-text-button {
+    min-height: 44px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+}
+
 /* Design review F-005: empty data is a compact state, not a full-height
    placeholder panel. Preserve the explanation while returning attention to
    the next available action. */
