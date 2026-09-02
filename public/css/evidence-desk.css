@@ -777,6 +777,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     :root:not([data-theme="light"]) { color-scheme: dark; }
 }
 
+/* Design review F-008: the paper canvas is light unless the user explicitly
+   switches the workspace to dark mode. Do not let the OS preference turn
+   native controls dark while the application shell remains light. */
+html:not([data-theme="dark"]) { color-scheme: only light !important; }
+html[data-theme="dark"] { color-scheme: only dark !important; }
+
 /* Humanizer: keep the editorial review loop explicit. */
 #page-humanizer .research-container {
     max-width: 1280px;
