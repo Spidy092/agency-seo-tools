@@ -8,6 +8,7 @@ async function reportShareRoutes(fastify, { db }) {
     fastify.post('/api/reports/:id/share', async (request, reply) => {
         const ctx = await getAgencyContext(request, db);
         if (!ctx) return reply.code(401).send({ error: 'Unauthorized' });
+        if (!['owner', 'manager'].includes(ctx.role)) return reply.code(403).send({ error: 'Reviewer role required' });
 
         const { id } = request.params;
         const expiryHours = normalizeExpiryHours(request.body?.expiresInHours);
@@ -18,11 +19,16 @@ async function reportShareRoutes(fastify, { db }) {
             const result = await db.query(
                 `UPDATE seo_reports
                  SET share_token_hash = $1, share_expires_at = $2
-                 WHERE id = $3 AND agency_id = $4
+                 WHERE id = $3 AND agency_id = $4 AND approved_at IS NOT NULL
                  RETURNING id, share_expires_at`,
                 [tokenHash, expiresAt, id, ctx.agencyId]
             );
-            if (!result.rows.length) return reply.code(404).send({ error: 'Report not found' });
+            if (!result.rows.length) {
+                const exists = await db.query('SELECT 1 FROM seo_reports WHERE id = $1 AND agency_id = $2', [id, ctx.agencyId]);
+                return exists.rows.length
+                    ? reply.code(409).send({ error: 'Approve this report before creating a share link' })
+                    : reply.code(404).send({ error: 'Report not found' });
+            }
 
             return {
                 success: true,
@@ -39,6 +45,7 @@ async function reportShareRoutes(fastify, { db }) {
     fastify.delete('/api/reports/:id/share', async (request, reply) => {
         const ctx = await getAgencyContext(request, db);
         if (!ctx) return reply.code(401).send({ error: 'Unauthorized' });
+        if (!['owner', 'manager'].includes(ctx.role)) return reply.code(403).send({ error: 'Reviewer role required' });
 
         try {
             const result = await db.query(

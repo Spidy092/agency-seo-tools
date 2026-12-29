@@ -137,24 +137,20 @@
         },
         markReportSources(report) {
             const provenance = report?.provenance || {};
-            const sourceState = (key, fallback) => {
-                const item = provenance[key];
-                if (!item) return fallback;
-                if (item.status === 'not_collected') return 'Not collected';
-                if (item.status === 'proxy') return 'Proxy / labelled';
-                if (item.lastCollectedAt) return `Collected ${formatRelativeDate(item.lastCollectedAt)}`;
-                return 'Collected';
-            };
-            const states = {
-                reportRankSourceState: sourceState('rankings', report?.summary?.trackedKeywords ? 'Collected' : 'Not collected'),
-                reportTechnicalSourceState: sourceState('technical', report?.summary?.latestTechnicalScore != null ? 'Collected' : 'Not collected'),
-                reportPageSpeedSourceState: sourceState('pageSpeed', report?.data?.pageSpeed ? 'Collected' : 'Not collected'),
-                reportGscSourceState: sourceState('gsc', report?.data?.gsc ? 'Collected' : 'Not collected')
-            };
-            Object.entries(states).forEach(([id, value]) => {
-                const element = document.getElementById(id);
-                if (element) element.textContent = value;
-            });
+            const container = document.getElementById('reportSourceCoverage');
+            if (container && Object.keys(provenance).length) {
+                const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+                    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+                })[char]);
+                container.innerHTML = Object.values(provenance).map(source => {
+                    const status = source.status === 'not_collected' ? 'Not collected'
+                        : source.status === 'proxy' ? 'Proxy / labelled'
+                            : source.lastCollectedAt ? `Collected ${formatRelativeDate(source.lastCollectedAt)}` : 'Collected';
+                    const count = `${Number(source.recordCount || 0)} record${Number(source.recordCount || 0) === 1 ? '' : 's'}`;
+                    const note = source.note ? ` · ${source.note}` : '';
+                    return `<div class="ed-coverage-item"><span class="ed-coverage-icon"><i class="fas fa-database"></i></span><div><strong>${escape(source.label || source.key)}</strong><small title="${escape(source.source || '')}">${escape(status)} · ${escape(count)}${escape(note)}</small></div></div>`;
+                }).join('');
+            }
         }
     };
 

@@ -362,3 +362,7 @@
 .task-saved-ai li + li {
     margin-top: 3px;
 }
+
+.task-badge-finding.is-not-detected { background: rgba(22, 101, 52, 0.12); color: #166534; }
+.task-badge-finding.is-still-detected { background: rgba(194, 65, 12, 0.12); color: #9a3412; }
+.task-badge-finding.is-pending { background: rgba(107, 114, 128, 0.12); color: #4b5563; }

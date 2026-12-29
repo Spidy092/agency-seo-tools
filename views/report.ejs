@@ -277,14 +277,14 @@
         .report-header { background: #1d2420; border-radius: 10px; }
         .report-header::before, .report-header::after { display: none; }
         .health-score-badge { border-radius: 6px; }
-        .source-register { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--border); margin-bottom: 32px; }
-        .source-item { padding: 14px; border-right: 1px solid var(--border); background: var(--bg); }
-        .source-item:last-child { border-right: 0; }
-        .source-item strong, .source-item span { display: block; }
+        .source-register { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); border: 1px solid var(--border); margin-bottom: 32px; }
+        .source-item { min-width: 0; padding: 14px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--bg); }
+        .source-item strong, .source-item span, .source-item small { display: block; }
         .source-item strong { font-size: 11px; }
         .source-item span { margin-top: 5px; color: var(--text-muted); font: 10px 'IBM Plex Mono', monospace; }
+        .source-item small { margin-top: 5px; color: var(--text-muted); font-size: 10px; line-height: 1.45; }
         .shared-view-note { max-width: 900px; margin: 18px auto -18px; padding: 10px 14px; border: 1px solid var(--border); background: var(--bg); color: var(--text-muted); font: 11px 'IBM Plex Mono', monospace; }
-        @media (max-width: 700px) { .source-register { grid-template-columns: repeat(2, 1fr); } .source-item:nth-child(2) { border-right: 0; } .source-item:nth-child(-n + 2) { border-bottom: 1px solid var(--border); } }
+        @media (max-width: 700px) { .source-register { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     </style>
 </head>
 <body>
@@ -303,12 +303,14 @@
     <!-- ─── Header ─── -->
     <div class="report-header">
         <div class="health-score-badge">
-            <div class="score-num"><%= report.aiNarrative.overallHealthScore %>%</div>
-            <div class="score-label">AI signal</div>
+            <div class="score-num" style="font-size:1.1rem;">Evidence</div>
+            <div class="score-label">No measured health score</div>
         </div>
         <div class="header-badge">Evidence Desk report</div>
         <h1><%= report.meta.title %></h1>
-        <p style="opacity:0.9; margin-top:8px; font-size:15px;"><%= report.aiNarrative.executiveSummary %></p>
+        <% if (report.aiNarrative?.executiveSummary) { %>
+        <p style="opacity:0.9; margin-top:8px; font-size:15px;"><strong>AI interpretation · not measured data</strong><br><%= report.aiNarrative.executiveSummary %></p>
+        <% } %>
         <div class="header-meta">
             <span>Period: <%= new Date(report.meta.periodStart).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}) %> – <%= new Date(report.meta.periodEnd).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}) %></span>
             <% if (report.meta.domain) { %><span>Domain: <%= report.meta.domain %></span><% } %>
@@ -319,10 +321,27 @@
     <!-- ─── Source Register ─── -->
     <% const provenance = report.provenance || {}; %>
     <div class="source-register" aria-label="Report source register">
-        <% [['rankings', 'Rank tracker'], ['technical', 'Technical crawl'], ['pageSpeed', 'PageSpeed'], ['gsc', 'Search Console']].forEach(([key, label]) => { const source = provenance[key]; const state = !source || source.status === 'not_collected' ? 'Not collected' : source.status === 'proxy' ? 'Proxy / labelled' : 'Collected'; %>
-        <div class="source-item"><strong><%= label %></strong><span><%= state %><% if (source && source.lastCollectedAt) { %> · <%= new Date(source.lastCollectedAt).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}) %><% } %></span></div>
+        <% Object.values(provenance).forEach(source => { const state = !source || source.status === 'not_collected' ? 'Not collected' : source.status === 'proxy' ? 'Proxy / labelled' : 'Collected'; %>
+        <div class="source-item"><strong><%= source.label %></strong><span><%= state %> · <%= source.recordCount %> record<%= source.recordCount === 1 ? '' : 's' %><% if (source.lastCollectedAt) { %> · <%= new Date(source.lastCollectedAt).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}) %><% } %></span><small>Source: <%= source.source %><% if (source.note) { %><br><%= source.note %><% } %></small></div>
         <% }) %>
     </div>
+
+    <% if (report.evidence) { %>
+    <section class="section" aria-labelledby="report-evidence">
+        <h2 id="report-evidence" class="section-title">Metric evidence</h2>
+        <div class="source-register">
+            <% Object.values(report.evidence).forEach(entry => { %>
+            <div class="source-item">
+                <strong><%= entry.label %></strong>
+                <span><%= entry.value == null ? 'Unavailable' : Number(entry.value).toLocaleString() %></span>
+                <small><%= entry.source %><% if (entry.property) { %> (<%= entry.property %>)<% } %> · <%= entry.collectedAt ? 'Collected ' + entry.collectedAt.slice(0, 10) + ' UTC' : 'Collection date unavailable' %><% if (entry.freshness?.status === 'stale' || entry.freshness?.status === 'fresh') { %> · <%= entry.freshness.status === 'stale' ? 'Stale at generation' : 'Fresh at generation' %><% } %><br>
+                    <% if (entry.periodStart && entry.periodEnd) { %><%= String(entry.periodStart).slice(0, 10) %> to <%= String(entry.periodEnd).slice(0, 10) %><br><% } %>
+                    <%= entry.coverage %></small>
+            </div>
+            <% }) %>
+        </div>
+    </section>
+    <% } %>
 
     <!-- ─── Key Stats ─── -->
     <div class="stats-grid">
@@ -355,11 +374,11 @@
             <div class="stat-label">Client Keywords</div>
         </div>
         <div class="stat-card">
-            <div class="stat-num"><%= report.summary.pageSpeedScore || '—' %></div>
-            <div class="stat-label">PageSpeed</div>
+            <div class="stat-num"><%= report.summary.pageSpeedScore ?? '—' %></div>
+            <div class="stat-label"><%= report.data.pageSpeed?.source === 'technical-crawl' ? 'Crawl speed proxy' : 'PageSpeed lab' %></div>
         </div>
         <div class="stat-card">
-            <div class="stat-num"><%= report.summary.latestTechnicalScore || '—' %></div>
+            <div class="stat-num"><%= report.summary.latestTechnicalScore ?? '—' %></div>
             <div class="stat-label">Technical Score</div>
         </div>
     </div>
@@ -368,10 +387,10 @@
     <div class="card" style="margin-bottom: 32px; border-left: 4px solid var(--brand);">
         <div class="card-title">Estimated Monthly Organic Traffic <span style="font-weight:400; text-transform:none; letter-spacing:0;">(ranking CTR proxy)</span></div>
         <div style="font-size: 2.5rem; font-weight: 800; color: var(--brand); line-height:1;">
-            <%= report.summary.trackedKeywords ? report.summary.estimatedMonthlyTraffic.toLocaleString() : 'Not collected' %>
+            <%= report.summary.estimatedMonthlyTraffic === null || report.summary.estimatedMonthlyTraffic === undefined ? 'Unavailable' : Number(report.summary.estimatedMonthlyTraffic).toLocaleString() %>
             <span style="font-size: 1rem; color: var(--text-muted); font-weight: 400;">visits/month</span>
         </div>
-        <div style="font-size: 12px; color: var(--text-muted); margin-top: 6px;">Derived from current ranking positions and search volume. This is not analytics traffic.</div>
+        <div style="font-size: 12px; color: var(--text-muted); margin-top: 6px;"><%= report.summary.trafficNote || 'Derived only from tracked keywords with collected search volume. This is not analytics traffic.' %></div>
     </div>
 
     <!-- ─── Client Coverage ─── -->
@@ -413,14 +432,14 @@
         <% const ps = report.data.pageSpeed; %>
         <% if (ps) { %>
         <div class="card" style="margin-bottom: 16px; border-left: 4px solid var(--brand);">
-            <div class="card-title"><%= ps.source === 'google-pagespeed-insights' ? 'Google PageSpeed Insights - Mobile' : 'Technical Crawl Speed Proxy' %></div>
+            <div class="card-title"><%= ps.source === 'google-pagespeed-insights' ? 'Google PageSpeed Insights' + (ps.strategy ? ' · ' + ps.strategy : '') : 'Technical Crawl Speed Proxy' %></div>
             <div class="stats-grid" style="grid-template-columns: repeat(4, 1fr); margin-bottom: 18px;">
-                <div class="stat-card"><div class="stat-num"><%= ps.scores.performance || '—' %></div><div class="stat-label">Performance</div></div>
-                <div class="stat-card green"><div class="stat-num"><%= ps.scores.accessibility || '—' %></div><div class="stat-label">Accessibility</div></div>
-                <div class="stat-card orange"><div class="stat-num"><%= ps.scores.bestPractices || '—' %></div><div class="stat-label">Best Practices</div></div>
-                <div class="stat-card"><div class="stat-num"><%= ps.scores.seo || '—' %></div><div class="stat-label">SEO</div></div>
+                <div class="stat-card"><div class="stat-num"><%= ps.scores?.performance ?? '—' %></div><div class="stat-label">Performance</div></div>
+                <div class="stat-card green"><div class="stat-num"><%= ps.scores?.accessibility ?? '—' %></div><div class="stat-label">Accessibility</div></div>
+                <div class="stat-card orange"><div class="stat-num"><%= ps.scores?.bestPractices ?? '—' %></div><div class="stat-label">Best Practices</div></div>
+                <div class="stat-card"><div class="stat-num"><%= ps.scores?.seo ?? '—' %></div><div class="stat-label">SEO</div></div>
             </div>
-            <% const psMetrics = [ps.metrics.lcp, ps.metrics.inp, ps.metrics.cls, ps.metrics.fcp, ps.metrics.speedIndex, ps.metrics.tbt, ps.metrics.avgLoad].filter(Boolean); %>
+            <% const psMetrics = [ps.metrics?.lcp, ps.metrics?.cls, ps.metrics?.fcp, ps.metrics?.speedIndex, ps.metrics?.tbt, ps.metrics?.avgLoad].filter(Boolean); %>
             <% if (psMetrics.length) { %>
             <table class="data-table">
                 <thead><tr><th>Metric</th><th>Value</th><th>Score</th></tr></thead>
@@ -432,6 +451,23 @@
             </table>
             <% } %>
         </div>
+        <% if (ps.source === 'google-pagespeed-insights') { %>
+        <div class="card" aria-label="Core Web Vitals field evidence">
+            <div class="card-title">Core Web Vitals field evidence</div>
+            <% if (ps.checkId) { %><p>Saved check #<%= ps.checkId %><% if (ps.projectName) { %> · <%= ps.projectName %><% } %> · <%= ps.linkedTasks %> linked tasks</p><% } %>
+            <% if (ps.crux?.metrics) { %>
+            <p><%= ps.crux.scope === 'page' ? 'Page' : 'Origin' %> · <%= ps.crux.url %> · <%= ps.crux.formFactor || 'Device unspecified' %>
+                <% if (ps.crux.recordPeriod) { %> · <%= ps.crux.recordPeriod %><% } %></p>
+            <ul class="check-list">
+            <% for (const key of ['lcp', 'inp', 'cls']) {
+                const metric = ps.crux.metrics[key];
+            %><li><%= key.toUpperCase() %> p75 · <%= metric?.p75 ?? 'Unavailable' %><% if (metric?.p75 != null && metric.unit === 'ms') { %> ms<% } %><% if (metric?.rating) { %> · <%= metric.rating.replaceAll('_', ' ') %><% } %></li><% } %>
+            </ul>
+            <% } else { %>
+            <p><%= ({ not_configured: 'CrUX collection is unconfigured.', failed: 'The field data request failed.', no_data: 'CrUX returned no data for the selected device.' })[ps.cruxStatus] || 'Field evidence unavailable.' %></p>
+            <% } %>
+        </div>
+        <% } %>
         <% if (ps.opportunities && ps.opportunities.length) { %>
         <div class="card">
             <div class="card-title">Top Speed Opportunities</div>
@@ -447,27 +483,34 @@
         <% } %>
     </div>
 
-    <!-- ─── Wins & Issues ─── -->
+    <!-- ─── Technical Audit Progress ─── -->
     <div class="section">
-    <div class="section-title">Performance Summary</div>
-        <div class="two-col">
-            <div class="card">
-                <div class="card-title" style="color: var(--green);">✓ Key Wins This Month</div>
-                <ul class="check-list">
-                    <% report.aiNarrative.keyWins.forEach(win => { %>
-                    <li><%= win %></li>
-                    <% }) %>
+        <div class="section-title">Technical Audit Progress</div>
+        <% const technicalProgress = report.data.technicalProgress; %>
+        <% if (technicalProgress) { %>
+        <div class="card">
+            <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">
+                Compared audit #<%= technicalProgress.baselineAuditId %><% if (technicalProgress.baselineAt) { %> from <%= new Date(technicalProgress.baselineAt).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}) %><% } %>
+                with audit #<%= technicalProgress.currentAuditId %><% if (technicalProgress.currentAt) { %> from <%= new Date(technicalProgress.currentAt).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}) %><% } %>.
+                <% if (technicalProgress.summary.unverifiedCount != null) { %>Verified clear requires positive evidence from the affected pages. Unverified findings still need a check.<% } else { %>This historical comparison does not record verification coverage.<% } %>
+            </p>
+            <div class="stats-grid" style="grid-template-columns: repeat(3, 1fr); margin-bottom:16px;">
+                <div class="stat-card green"><div class="stat-num"><%= technicalProgress.summary.notDetectedCount || 0 %></div><div class="stat-label"><%= technicalProgress.summary.unverifiedCount != null ? 'Verified clear' : 'Not detected now' %></div></div>
+                <div class="stat-card orange"><div class="stat-num"><%= technicalProgress.summary.stillDetectedCount || 0 %></div><div class="stat-label">Still detected</div></div>
+                <div class="stat-card"><div class="stat-num"><%= technicalProgress.summary.newlyDetectedCount || 0 %></div><div class="stat-label">New findings</div></div>
+                <% if (technicalProgress.summary.unverifiedCount != null) { %><div class="stat-card"><div class="stat-num"><%= technicalProgress.summary.unverifiedCount %></div><div class="stat-label">Unverified</div></div><% } %>
+            </div>
+            <% [[technicalProgress.summary.unverifiedCount != null ? 'Verified clear' : 'Not detected now', technicalProgress.notDetected], ['Still detected', technicalProgress.stillDetected], ['New findings', technicalProgress.newlyDetected], ['Unverified', technicalProgress.unverified || []]].forEach(([label, findings]) => { if (findings.length) { %>
+            <div style="margin-top:12px;"><strong><%= label %></strong>
+                <ul class="check-list <%= label === 'Not detected now' ? 'fixes' : 'issues' %>">
+                    <% findings.slice(0, 5).forEach(finding => { %><li><%= finding.name %> <span style="color:var(--text-muted);">(<%= finding.category %>)</span><% if (finding.verifiedUrls?.length) { %> · <%= finding.verifiedUrls.join(', ') %><% } %></li><% }) %>
                 </ul>
             </div>
-            <div class="card">
-                <div class="card-title" style="color: var(--orange);">⚠ Issues to Address</div>
-                <ul class="check-list issues">
-                    <% report.aiNarrative.keyIssues.forEach(issue => { %>
-                    <li><%= issue %></li>
-                    <% }) %>
-                </ul>
-            </div>
+            <% } }) %>
         </div>
+        <% } else { %>
+        <div class="card"><p style="color:var(--text-muted);font-size:13px;">No comparable technical audit is available. Run a recheck of a saved audit to measure which findings are still detected, no longer detected, or newly detected.</p></div>
+        <% } %>
     </div>
 
     <!-- ─── Keyword Movement ─── -->
@@ -542,7 +585,7 @@
                                 #<%= r.rank_position %>
                             </span>
                         </td>
-                        <td><%= r.search_volume ? Number(r.search_volume).toLocaleString() : '—' %>/mo</td>
+                        <td><% if (r.volumeTrust === 'trusted' && r.search_volume !== null && r.search_volume !== undefined) { %><%= Number(r.search_volume).toLocaleString() %>/mo<% } else { %><span title="<%= r.volumeTrust === 'stale' ? `Stale provider volume collected ${r.volumeCollectedAt || 'date unknown'} — withheld from totals` : 'No freshly collected provider volume — unavailable, not zero' %>">—</span><% } %></td>
                         <td style="font-size: 11px; color: var(--text-muted); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                             <%= r.url ? r.url.replace(/^https?:\/\//, '') : '—' %>
                         </td>
@@ -558,16 +601,19 @@
     <% if (report.data.competitors && report.data.competitors.length > 0) { %>
     <div class="section page-break">
         <div class="section-title">Competitor Landscape</div>
+        <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">Observed overlap in our sampled tracked keywords only — not each competitor’s complete portfolio.</p>
+        <% if (report.aiNarrative?.competitorInsights) { %>
         <div class="card" style="margin-bottom: 16px; border-left: 4px solid var(--orange);">
-            <div class="card-title">AI Competitive Intelligence</div>
+            <div class="card-title">AI Competitive Intelligence <span style="font-weight:400; text-transform:none; letter-spacing:0;">(labelled interpretation)</span></div>
             <p style="font-size: 14px; line-height: 1.7;"><%= report.aiNarrative.competitorInsights %></p>
         </div>
+        <% } %>
         <div class="card" style="padding: 0; overflow: hidden;">
             <table class="data-table">
                 <thead>
                     <tr>
                         <th>Competitor Domain</th>
-                        <th>Overlapping Keywords</th>
+                        <th>Observed overlap</th>
                         <th>Avg Position</th>
                         <th>Best Position</th>
                         <th>Threat Level</th>
@@ -596,7 +642,7 @@
     <div class="section">
         <div class="section-title">Google Search Console Performance</div>
         <div class="stats-grid">
-            <div class="stat-card green"><div class="stat-num"><%= Number(report.data.gsc.clicks || 0).toLocaleString() %></div><div class="stat-label">Clicks</div></div>
+            <div class="stat-card green"><div class="stat-num"><%= report.evidence?.searchClicks ? (report.evidence.searchClicks.value?.toLocaleString() ?? '—') : Number(report.data.gsc.clicks || 0).toLocaleString() %></div><div class="stat-label">Sampled clicks</div></div>
             <div class="stat-card"><div class="stat-num"><%= Number(report.data.gsc.impressions || 0).toLocaleString() %></div><div class="stat-label">Impressions</div></div>
             <div class="stat-card orange"><div class="stat-num"><%= ((Number(report.data.gsc.ctr || 0)) * 100).toFixed(1) %>%</div><div class="stat-label">CTR</div></div>
             <div class="stat-card"><div class="stat-num"><%= report.data.gsc.position ? Number(report.data.gsc.position).toFixed(1) : '—' %></div><div class="stat-label">Avg Position</div></div>
@@ -645,38 +691,6 @@
     <% } %>
 
 
-    <!-- ─── Technical Fixes ─── -->
-    <div class="section">
-        <div class="section-title">Technical Fixes Completed / Recommended</div>
-        <div class="card">
-            <ul class="check-list fixes">
-                <% report.aiNarrative.technicalFixes.forEach(fix => { %>
-                <li><%= fix %></li>
-                <% }) %>
-            </ul>
-        </div>
-    </div>
-
-    <!-- ─── Content Recommendations ─── -->
-    <div class="section page-break">
-        <div class="section-title">Content Recommendations</div>
-        <% report.aiNarrative.contentRecommendations.forEach(rec => { 
-            const iconMap = { blog: 'B', 'service-page': 'S', 'landing-page': 'L' };
-            const icon = iconMap[rec.type] || 'R';
-        %>
-        <div class="content-rec">
-            <div class="rec-icon <%= rec.type === 'blog' ? 'blog' : rec.type === 'service-page' ? 'service' : 'landing' %>">
-                <%= icon %>
-            </div>
-            <div>
-                <div class="rec-title"><%= rec.title %></div>
-                <div class="rec-rationale"><%= rec.rationale %></div>
-                <span class="badge blue" style="margin-top: 6px;"><%= rec.type %></span>
-            </div>
-        </div>
-        <% }) %>
-    </div>
-
     <% if (report.data.pageOptimizations && report.data.pageOptimizations.length > 0) { %>
     <div class="section">
         <div class="section-title">Page Optimization Reports</div>
@@ -698,17 +712,116 @@
     </div>
     <% } %>
 
-    <!-- ─── Next Month Plan ─── -->
+    <% if (report.data.taskProgress) { %>
+    <section class="section" aria-labelledby="report-task-progress">
+        <h2 id="report-task-progress" class="section-title">Task and verification progress</h2>
+        <% if (report.data.taskProject) { %><p>Task scope · <%= report.data.taskProject.name %></p><% } %>
+        <div class="stats-grid">
+            <div class="stat-card"><div class="stat-num"><%= report.data.taskProgress.completed %></div><div class="stat-label"><%= report.data.taskProgress.legacy_completed == null ? 'Completed tasks updated this period' : 'Tasks completed this period' %></div></div>
+            <div class="stat-card"><div class="stat-num"><%= report.data.taskProgress.verified %></div><div class="stat-label">Linked findings verified clear this period</div></div>
+        </div>
+        <% if (report.data.taskProgress.legacy_completed) { %><p><%= report.data.taskProgress.legacy_completed %> older completed tasks have no recorded completion date.</p><% } %>
+    </section>
+    <% } %>
+
+    <% if (report.data.completedTaskEvidence?.length) { %>
+    <section class="section" aria-labelledby="completed-task-evidence">
+        <h2 id="completed-task-evidence" class="section-title">Completed work and source records</h2>
+        <p>Most recent completed tasks in the reporting period, up to 20.</p>
+        <ul>
+        <% report.data.completedTaskEvidence.forEach(task => { %>
+            <li><strong><%= task.title %></strong> · <%= task.projectName %> · <%= new Date(task.completedAt).toISOString().slice(0, 10) %>
+                <div>Task <%= task.taskId %></div>
+                <div><%= task.sources.length ? task.sources.map(source => source.label + (source.id ? ' #' + source.id : '')).join(' · ') : 'No source record linked' %></div>
+                <% if (task.technicalRecheck) { %><div>Technical recheck #<%= task.technicalRecheck.id %> · <%= task.technicalRecheck.outcome?.replaceAll('_', ' ') %></div><% } %>
+            </li>
+        <% }) %>
+        </ul>
+    </section>
+    <% } %>
+
+    <% const performanceSample = report.data.seoPerformance?.overview; %>
+    <% if (performanceSample && (performanceSample.gscWindow || performanceSample.ga4Window)) { %>
+    <section class="section" aria-labelledby="report-performance-sample">
+        <h2 id="report-performance-sample" class="section-title">Stored page performance sample</h2>
+        <p>Counts cover up to 200 stored pages. GA4 views include all traffic sources.</p>
+        <% if (performanceSample.gscWindow) { %>
+        <p>GSC page clicks <strong><%= performanceSample.clicks?.toLocaleString() ?? 'Unavailable' %></strong>
+           · <%= performanceSample.gscWindow.property %> · <%= performanceSample.gscWindow.start %> to <%= performanceSample.gscWindow.end %></p>
+        <% } %>
+        <% if (performanceSample.ga4Window) { %>
+        <p>GA4 page views <strong><%= performanceSample.views?.toLocaleString() ?? 'Unavailable' %></strong>
+           · <%= performanceSample.ga4Window.property %> · <%= performanceSample.ga4Window.start %> to <%= performanceSample.ga4Window.end %></p>
+        <% } %>
+    </section>
+    <% } %>
+
+    <% if (report.data.contentBriefs?.length) { %>
+    <section class="section" aria-labelledby="report-content-briefs">
+        <h2 id="report-content-briefs" class="section-title">Content research and briefs</h2>
+        <ul>
+        <% report.data.contentBriefs.forEach(brief => { %>
+            <li><strong><%= brief.keyword %></strong> · <%= brief.project_name %> ·
+                <% if (brief.evidence?.status === 'observed') { %>
+                    <%= brief.evidence.provider %> search results · <%= brief.evidence.location %> · <%= brief.evidence.collectedAt %>
+                <% } else { %>
+                    <%= brief.evidence?.status === 'offline' ? 'Offline draft' : 'Search evidence unavailable' %>
+                <% } %>
+                <% if (brief.geo?.length) { %>
+                    <details><summary>GEO · <%= brief.geo.filter(g => g.cited).length %> of <%= brief.geo.length %> manually sampled answers cited the client site</summary>
+                    <ul><% brief.geo.forEach(g => { %><li><%= g.recordedAt %> · <%= g.engine %> · <%= g.domain %> · <%= g.cited ? 'Cited' : 'No citation' %> · <%= g.mentioned ? 'Brand mentioned' : 'No brand mention' %></li><% }) %></ul></details>
+                <% } %>
+                <% if (brief.task_linked) { %> · Review task linked<% } %>
+            </li>
+        <% }) %>
+        </ul>
+    </section>
+    <% } %>
+    <% if (report.data.markupValidations?.length) { %>
+    <section class="section" aria-labelledby="report-markup-findings">
+        <h2 id="report-markup-findings" class="section-title">Schema and sitemap findings</h2>
+        <% report.data.markupValidations.forEach(check => { %>
+            <h3><%= check.kind === 'schema' ? 'Schema JSON-LD' : 'Sitemap XML' %> · <%= check.project_name %></h3>
+            <p><time datetime="<%= new Date(check.checked_at).toISOString() %>"><%= new Date(check.checked_at).toISOString().slice(0, 10) %></time> · <%= check.linked_tasks %> linked tasks</p>
+            <% if (check.findings.length) { %>
+                <ul><% check.findings.forEach(finding => { %>
+                    <li><%= finding.severity %> · <%= finding.message %></li>
+                <% }) %></ul>
+            <% } else { %><p>No findings in the local checks.</p><% } %>
+        <% }) %>
+    </section>
+    <% } %>
+    <% if (report.data.onpageAudits?.length) { %>
+    <section class="section" aria-labelledby="report-onpage-findings">
+        <h2 id="report-onpage-findings" class="section-title">Saved on-page findings</h2>
+        <% report.data.onpageAudits.forEach(audit => { %>
+        <div class="card">
+            <strong><%= audit.url === 'html-paste' ? 'Pasted HTML snapshot' : audit.url %></strong>
+            <p>On-page audit #<%= audit.id %> · <%= audit.project_name %> · <%= new Date(audit.created_at).toISOString().slice(0, 10) %> UTC · <%= audit.linked_tasks %> linked tasks</p>
+            <% if (audit.issues.length) { %>
+            <ul class="check-list">
+                <% audit.issues.forEach(issue => { %><li><%= issue.name %> · <%= issue.severity %></li><% }) %>
+            </ul>
+            <% } else { %><p>No critical or important findings recorded in this snapshot.</p><% } %>
+        </div>
+        <% }) %>
+    </section>
+    <% } %>
+
+    <!-- ─── Evidence-Based Actions ─── -->
     <div class="section">
-        <div class="section-title">Next Month Action Plan</div>
-        <div class="action-plan">
-            <% report.aiNarrative.nextMonthPlan.forEach(item => { %>
-            <div class="week-card">
-                <div class="week-label">Week <%= item.week %></div>
-                <div class="week-action"><%= item.action %></div>
+        <div class="section-title">Recommended Actions From Collected Evidence</div>
+        <% if (report.data.recommendedActions && report.data.recommendedActions.length) { %>
+            <% report.data.recommendedActions.forEach(action => { %>
+            <div class="card" style="border-left:4px solid var(--brand);">
+                <strong><%= action.title %></strong>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:6px;">Evidence: <%= action.evidence %></div>
+                <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">Source: <%= action.source %></div>
             </div>
             <% }) %>
-        </div>
+        <% } else { %>
+        <div class="card"><p style="color:var(--text-muted);font-size:13px;">No evidence-linked next action is available from the data collected for this report.</p></div>
+        <% } %>
     </div>
 
     <!-- ─── Footer ─── -->

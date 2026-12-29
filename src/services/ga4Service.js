@@ -139,37 +139,53 @@ async function syncGa4Performance(db, { clientId, userId = null, agencyId = null
         .map(row => mapPageRow(row, response, { propertyId: cleanPropertyId, startDate, endDate, baseUrl }))
         .filter(row => row.normalizedUrl);
 
-    await db.query(
-        `DELETE FROM ga4_page_analytics
-         WHERE client_id = $1 AND property_id = $2 AND date_start = $3 AND date_end = $4`,
-        [clientId, cleanPropertyId, startDate, endDate]
-    );
+    const client = typeof db.getClient === 'function' ? await db.getClient() : db;
+    const isDedicatedClient = client !== db;
 
-    for (const row of rows) {
-        await db.query(
-            `INSERT INTO ga4_page_analytics
-             (user_id, agency_id, client_id, property_id, date_start, date_end,
-              page_path, page_url, normalized_url, landing_page, source_medium, channel_group,
-              device_category, country, city, sessions, users, new_users, views,
-              bounce_rate, engagement_rate, avg_session_duration, conversions, event_count, revenue, raw)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26::jsonb)`,
-            [
-                userId, agencyId, clientId, row.propertyId, row.dateStart, row.dateEnd,
-                row.pagePath, row.pageUrl, row.normalizedUrl, row.landingPage,
-                row.sourceMedium, row.channelGroup, row.deviceCategory, row.country, row.city,
-                row.sessions, row.users, row.newUsers, row.views,
-                row.bounceRate, row.engagementRate, row.avgSessionDuration,
-                row.conversions, row.eventCount, row.revenue, JSON.stringify(row.raw),
-            ]
+    try {
+        if (isDedicatedClient) await client.query('BEGIN');
+
+        await client.query(
+            `DELETE FROM ga4_page_analytics
+             WHERE client_id = $1 AND property_id = $2 AND date_start = $3 AND date_end = $4`,
+            [clientId, cleanPropertyId, startDate, endDate]
         );
-    }
 
-    await db.query(
-        `UPDATE seo_clients
-         SET ga4_property_id = $1, ga4_last_synced_at = NOW(), updated_at = NOW()
-         WHERE id = $2`,
-        [cleanPropertyId, clientId]
-    );
+        for (const row of rows) {
+            await client.query(
+                `INSERT INTO ga4_page_analytics
+                 (user_id, agency_id, client_id, property_id, date_start, date_end,
+                  page_path, page_url, normalized_url, landing_page, source_medium, channel_group,
+                  device_category, country, city, sessions, users, new_users, views,
+                  bounce_rate, engagement_rate, avg_session_duration, conversions, event_count, revenue, raw)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26::jsonb)`,
+                [
+                    userId, agencyId, clientId, row.propertyId, row.dateStart, row.dateEnd,
+                    row.pagePath, row.pageUrl, row.normalizedUrl, row.landingPage,
+                    row.sourceMedium, row.channelGroup, row.deviceCategory, row.country, row.city,
+                    row.sessions, row.users, row.newUsers, row.views,
+                    row.bounceRate, row.engagementRate, row.avgSessionDuration,
+                    row.conversions, row.eventCount, row.revenue, JSON.stringify(row.raw),
+                ]
+            );
+        }
+
+        await client.query(
+            `UPDATE seo_clients
+             SET ga4_property_id = $1, ga4_last_synced_at = NOW(), updated_at = NOW()
+             WHERE id = $2`,
+            [cleanPropertyId, clientId]
+        );
+
+        if (isDedicatedClient) await client.query('COMMIT');
+    } catch (err) {
+        if (isDedicatedClient) await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally {
+        if (isDedicatedClient && typeof client.release === 'function') {
+            client.release();
+        }
+    }
 
     log.info({ clientId, rows: rows.length }, 'GA4 sync complete');
     return { propertyId: cleanPropertyId, startDate, endDate, rows: rows.length };
@@ -182,9 +198,9 @@ async function getOverview(db, clientId) {
             COALESCE(SUM(users), 0) AS users,
             COALESCE(SUM(new_users), 0) AS new_users,
             COALESCE(SUM(views), 0) AS views,
-            ROUND(COALESCE(AVG(bounce_rate), 0)::numeric, 2) AS bounce_rate,
-            ROUND(COALESCE(AVG(engagement_rate), 0)::numeric, 2) AS engagement_rate,
-            ROUND(COALESCE(AVG(avg_session_duration), 0)::numeric, 2) AS avg_session_duration,
+            ROUND(COALESCE(SUM(bounce_rate * sessions)::numeric / NULLIF(SUM(sessions), 0), 0), 2) AS bounce_rate,
+            ROUND(COALESCE(SUM(engagement_rate * sessions)::numeric / NULLIF(SUM(sessions), 0), 0), 2) AS engagement_rate,
+            ROUND(COALESCE(SUM(avg_session_duration * sessions)::numeric / NULLIF(SUM(sessions), 0), 0), 2) AS avg_session_duration,
             COALESCE(SUM(conversions), 0) AS conversions,
             COALESCE(SUM(revenue), 0) AS revenue
          FROM ga4_page_analytics
@@ -201,8 +217,8 @@ async function getTopPages(db, clientId, limit = 20) {
             SUM(sessions) AS sessions,
             SUM(users) AS users,
             SUM(views) AS views,
-            ROUND(AVG(bounce_rate)::numeric, 2) AS bounce_rate,
-            ROUND(AVG(avg_session_duration)::numeric, 2) AS avg_session_duration,
+            ROUND(COALESCE(SUM(bounce_rate * sessions)::numeric / NULLIF(SUM(sessions), 0), 0), 2) AS bounce_rate,
+            ROUND(COALESCE(SUM(avg_session_duration * sessions)::numeric / NULLIF(SUM(sessions), 0), 0), 2) AS avg_session_duration,
             SUM(conversions) AS conversions,
             SUM(revenue) AS revenue
          FROM ga4_page_analytics
@@ -224,7 +240,7 @@ async function getBreakdown(db, clientId, field, limit = 20) {
         `SELECT ${field} AS name,
             SUM(sessions) AS sessions,
             SUM(users) AS users,
-            ROUND(AVG(bounce_rate)::numeric, 2) AS bounce_rate,
+            ROUND(COALESCE(SUM(bounce_rate * sessions)::numeric / NULLIF(SUM(sessions), 0), 0), 2) AS bounce_rate,
             SUM(conversions) AS conversions
          FROM ga4_page_analytics
          WHERE client_id = $1

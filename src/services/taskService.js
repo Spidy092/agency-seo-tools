@@ -6,6 +6,7 @@
 
 const db = require('../db');
 const { resilientLlmRequest, extractJson } = require('../utils/aiHelper');
+const { extractDomain } = require('../utils/domainUtils');
 const { createLogger } = require('../utils/logger');
 
 const log = createLogger('task-service');
@@ -13,9 +14,9 @@ const log = createLogger('task-service');
 /**
  * Get the agency_id for a user from their agency membership.
  */
-async function getUserAgencyId(userId) {
+async function getUserAgencyId(userId, runner = db) {
     if (!userId) return null;
-    const res = await db.query(
+    const res = await runner.query(
         `SELECT agency_id FROM agency_members WHERE user_id = $1 ORDER BY joined_at ASC LIMIT 1`,
         [userId]
     );
@@ -41,7 +42,7 @@ async function gatherProjectContext(projectId, userId) {
     const project = projectRes.rows[0];
     if (!project) return null;
 
-    const domain = project.website_url ? new URL(project.website_url).hostname.replace('www.', '') : '';
+    const domain = extractDomain(project.website_url || project.tracking_domain || '');
 
     // 2. Get latest rankings and movement
     const rankingsRes = await db.query(
@@ -66,15 +67,26 @@ async function gatherProjectContext(projectId, userId) {
         [domain, project.agency_id]
     );
 
-    // 4. Get latest technical audit failed rules
-    const technicalRes = await db.query(
-        `SELECT ta.overall_score, ta.pages_crawled, ta.summary, ta.issues
-         FROM technical_audits ta
-         WHERE ta.agency_id = $1
-         ORDER BY ta.created_at DESC
-         LIMIT 1`,
-        [project.agency_id]
-    );
+    // 4. Get latest technical audit failed rules for this domain
+    let technical = null;
+    try {
+        const techQuery = domain
+            ? `SELECT ta.overall_score, ta.pages_crawled, ta.summary, ta.issues
+               FROM technical_audits ta
+               WHERE ta.agency_id = $1 AND ta.site_url ILIKE $2
+               ORDER BY ta.created_at DESC
+               LIMIT 1`
+            : `SELECT ta.overall_score, ta.pages_crawled, ta.summary, ta.issues
+               FROM technical_audits ta
+               WHERE ta.agency_id = $1
+               ORDER BY ta.created_at DESC
+               LIMIT 1`;
+        const techParams = domain ? [project.agency_id, `%${domain}%`] : [project.agency_id];
+        const technicalRes = await db.query(techQuery, techParams);
+        technical = technicalRes.rows[0] || null;
+    } catch (err) {
+        log.debug({ err: err.message, projectId }, 'technical audit lookup skipped');
+    }
 
     // 5. Get recent alert triggers
     const alertsRes = await db.query(
@@ -92,7 +104,7 @@ async function gatherProjectContext(projectId, userId) {
         domain,
         rankings: rankingsRes.rows,
         drops: dropsRes.rows,
-        technical: technicalRes.rows[0] || null,
+        technical,
         alerts: alertsRes.rows,
     };
 }
@@ -195,7 +207,7 @@ function buildFallbackGeneratedTasks(context) {
 /**
  * Automatically generates a prioritized list of tasks using AI.
  */
-async function autoGenerateTasks(projectId, userId) {
+async function autoGenerateTasks(projectId, userId, saveTask) {
     log.info({ projectId, userId }, 'starting auto SEO task generation');
 
     const context = await gatherProjectContext(projectId, userId);
@@ -290,32 +302,8 @@ async function autoGenerateTasks(projectId, userId) {
             const title = t.title;
             if (!title) continue;
 
-            // Check if similar task already exists for this project
-            const check = await db.query(
-                `SELECT id FROM seo_tasks WHERE project_id = $1 AND LOWER(title) = LOWER($2)`,
-                [projectId, title]
-            );
-
-            if (check.rows.length === 0) {
-                const insertRes = await db.query(
-                    `INSERT INTO seo_tasks (user_id, agency_id, client_id, project_id, title, description, category, impact, effort, priority, status)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'todo')
-                     RETURNING *`,
-                    [
-                        userId,
-                        project.agency_id,
-                        project.client_id,
-                        projectId,
-                        title,
-                        t.description || '',
-                        t.category || 'general',
-                        t.impact || 'medium',
-                        t.effort || 'medium',
-                        t.priority || 'medium'
-                    ]
-                );
-                insertedTasks.push(insertRes.rows[0]);
-            }
+            const saved = await saveTask({ ...t, projectId, title });
+            if (saved.task && !saved.duplicate) insertedTasks.push(saved.task);
         }
 
         log.info({ projectId, count: insertedTasks.length }, 'successfully auto-generated tasks');
@@ -355,14 +343,20 @@ async function getTaskContext(taskId, userId) {
 
     let technical = null;
     try {
-        const technicalRes = await db.query(
-            `SELECT site_url, overall_score, summary, issues, created_at
-             FROM technical_audits
-             WHERE agency_id = $1
-             ORDER BY created_at DESC
-             LIMIT 1`,
-            [agencyId]
-        );
+        const domain = extractDomain(task.website_url || '');
+        const techQuery = domain
+            ? `SELECT site_url, overall_score, summary, issues, created_at
+               FROM technical_audits
+               WHERE agency_id = $1 AND site_url ILIKE $2
+               ORDER BY created_at DESC
+               LIMIT 1`
+            : `SELECT site_url, overall_score, summary, issues, created_at
+               FROM technical_audits
+               WHERE agency_id = $1
+               ORDER BY created_at DESC
+               LIMIT 1`;
+        const techParams = domain ? [agencyId, `%${domain}%`] : [agencyId];
+        const technicalRes = await db.query(techQuery, techParams);
         technical = technicalRes.rows[0] || null;
     } catch (err) {
         log.debug({ err: err.message, taskId }, 'technical context lookup skipped');
@@ -483,9 +477,10 @@ async function getTasks(projectId, userId) {
         `SELECT t.*, u.email AS assigned_email FROM seo_tasks t
          JOIN seo_projects p ON p.id = t.project_id
          JOIN seo_clients c ON c.id = p.client_id
-         LEFT JOIN users u ON u.id = t.assigned_to
+         LEFT JOIN agency_members assignee ON assignee.user_id = t.assigned_to AND assignee.agency_id = c.agency_id
+         LEFT JOIN users u ON u.id = assignee.user_id
          WHERE t.project_id = $1
-           AND c.agency_id = $2
+           AND c.agency_id = $2 AND (t.agency_id = $2 OR t.agency_id IS NULL)
          ORDER BY 
             CASE t.priority 
                 WHEN 'critical' THEN 1 
@@ -503,16 +498,19 @@ async function getTasks(projectId, userId) {
 /**
  * Add a custom task manually (agency-scoped).
  */
-async function createTask(taskData, userId) {
-    const { projectId, clientId, title, description, category, impact, effort, priority, status, assignedTo } = taskData;
-    const agencyId = await getUserAgencyId(userId);
+async function createTask(taskData, userId, runner = db) {
+    const {
+        projectId, clientId, title, description, category, impact, effort, priority, status, assignedTo,
+        technicalAuditId, technicalIssueKey, technicalIssueUrl,
+    } = taskData;
+    const agencyId = await getUserAgencyId(userId, runner);
     
     if (!agencyId) throw new Error('User is not assigned to an agency');
 
     // Resolve and verify the project/client relationship inside the user's agency.
     let cid = clientId;
     if (projectId) {
-        const proj = await db.query(
+        const proj = await runner.query(
             `SELECT p.client_id
              FROM seo_projects p
              JOIN seo_clients c ON c.id = p.client_id
@@ -523,16 +521,43 @@ async function createTask(taskData, userId) {
         if (cid && cid !== proj.rows[0].client_id) throw new Error('Client does not belong to project');
         cid = proj.rows[0].client_id;
     } else if (cid) {
-        const client = await db.query(
+        const client = await runner.query(
             'SELECT id FROM seo_clients WHERE id = $1 AND agency_id = $2',
             [cid, agencyId]
         );
         if (!client.rows[0]) throw new Error('Client not found or access denied');
     }
 
-    const res = await db.query(
-        `INSERT INTO seo_tasks (user_id, agency_id, client_id, project_id, title, description, category, impact, effort, priority, status, assigned_to)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    if (technicalAuditId || technicalIssueKey || technicalIssueUrl) {
+        if (!technicalAuditId || !technicalIssueKey || !projectId) {
+            throw new Error('Technical audit, issue, and project are required for a linked finding task');
+        }
+        const audit = await runner.query(
+            `SELECT id, client_id, project_id
+             FROM technical_audits
+             WHERE id = $1 AND agency_id = $2`,
+            [technicalAuditId, agencyId]
+        );
+        if (!audit.rows[0]) throw new Error('Technical audit not found or access denied');
+        if (audit.rows[0].project_id && audit.rows[0].project_id !== projectId) {
+            throw new Error('Technical audit is assigned to a different project');
+        }
+        if (audit.rows[0].client_id && audit.rows[0].client_id !== cid) {
+            throw new Error('Technical audit is assigned to a different client');
+        }
+    }
+
+    const completedFields = status === 'completed' ? ', completed_at, completed_by' : '';
+    const completedValues = status === 'completed' ? ', NOW(), $1' : '';
+    const res = await runner.query(
+        `INSERT INTO seo_tasks (
+            user_id, agency_id, client_id, project_id, title, description, category, impact, effort,
+            priority, status, assigned_to, technical_audit_id, technical_issue_key, technical_issue_url${completedFields}
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15${completedValues})
+         ON CONFLICT (project_id, technical_audit_id, technical_issue_key)
+             WHERE technical_audit_id IS NOT NULL AND technical_issue_key IS NOT NULL
+         DO NOTHING
          RETURNING *`,
         [
             userId,
@@ -546,44 +571,65 @@ async function createTask(taskData, userId) {
             effort || 'medium',
             priority || 'medium',
             status || 'todo',
-            assignedTo || null
+            assignedTo || null,
+            technicalAuditId || null,
+            technicalIssueKey || null,
+            technicalIssueUrl || null,
         ]
     );
-    return res.rows[0];
+    if (res.rows[0]) return res.rows[0];
+
+    const existing = await runner.query(
+        `SELECT * FROM seo_tasks
+         WHERE project_id = $1 AND technical_audit_id = $2 AND technical_issue_key = $3
+         LIMIT 1`,
+        [projectId, technicalAuditId, technicalIssueKey]
+    );
+    return existing.rows[0] || null;
 }
 
 /**
  * Update a task (agency-scoped).
  */
-async function updateTask(taskId, taskData, userId) {
-    const agencyId = await getUserAgencyId(userId);
+async function updateTask(taskId, taskData, ctx, runner = db) {
     const fields = [];
-    const values = [];
-    let idx = 1;
-
-    // Updatable fields
+    const values = [taskId, ctx.agencyId, ctx.userId, ctx.role];
     const allowed = ['title', 'description', 'category', 'impact', 'effort', 'priority', 'status', 'ai_notes', 'assigned_to'];
     for (const key of allowed) {
-        if (taskData[key] !== undefined) {
-            fields.push(`${key} = $${idx}`);
-            values.push(taskData[key]);
-            idx++;
+        if (taskData[key] === undefined) continue;
+        values.push(taskData[key]);
+        fields.push(`${key} = $${values.length}`);
+        if (key === 'status') {
+            const status = '$' + values.length;
+            fields.push(`completed_at = CASE WHEN ${status} <> 'completed' THEN NULL
+                    WHEN t.status = 'completed' THEN t.completed_at ELSE NOW() END`);
+            fields.push(`completed_by = CASE WHEN ${status} <> 'completed' THEN NULL
+                    WHEN t.status = 'completed' THEN t.completed_by ELSE $3 END`);
         }
     }
+    if (!fields.length) return null;
 
-    if (fields.length === 0) return null;
-
-    values.push(taskId);
-    values.push(agencyId);
-
-    const query = `
-        UPDATE seo_tasks 
-        SET ${fields.join(', ')}, updated_at = NOW()
-        WHERE id = $${idx}
-          AND agency_id = $${idx + 1}
-        RETURNING *`;
-
-    const res = await db.query(query, values);
+    let assignment = '';
+    if (taskData.assigned_to !== undefined) {
+        const assignee = '$' + values.length;
+        assignment = `AND (${assignee}::uuid IS NOT DISTINCT FROM t.assigned_to OR (
+                ($4 <> 'agent' OR ${assignee} = $3 OR (${assignee} IS NULL AND t.assigned_to = $3))
+                AND (${assignee} IS NULL OR EXISTS (
+                    SELECT 1 FROM agency_members m WHERE m.agency_id = $2 AND m.user_id = ${assignee}
+                      AND (m.role <> 'agent' OR c.assigned_to IS NULL OR c.assigned_to = m.user_id)
+                ))
+            ))`;
+    }
+    const res = await runner.query(
+        `UPDATE seo_tasks t SET ${fields.join(', ')}, updated_at = NOW()
+         FROM seo_projects p JOIN seo_clients c ON c.id = p.client_id
+         WHERE t.id = $1 AND t.project_id = p.id AND c.agency_id = $2
+           AND (t.agency_id = $2 OR t.agency_id IS NULL)
+           AND ($4 <> 'agent' OR c.assigned_to IS NULL OR c.assigned_to = $3)
+           ${assignment}
+         RETURNING t.*`,
+        values
+    );
     return res.rows[0] || null;
 }
 
@@ -593,13 +639,11 @@ async function updateTask(taskId, taskData, userId) {
 async function deleteTask(taskId, userId) {
     const agencyId = await getUserAgencyId(userId);
     const res = await db.query(
-        `DELETE FROM seo_tasks t
-         USING seo_projects p, seo_clients c
-         WHERE t.project_id = p.id AND p.client_id = c.id
-           AND t.id = $1
-           AND c.agency_id = $2
-         RETURNING t.*`,
-        [taskId, agencyId]
+        `DELETE FROM seo_tasks
+         WHERE id = $1
+           AND (agency_id = $2 OR (agency_id IS NULL AND user_id = $3))
+         RETURNING *`,
+        [taskId, agencyId, userId]
     );
     return res.rows[0] || null;
 }

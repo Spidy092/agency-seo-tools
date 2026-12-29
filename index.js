@@ -1,7 +1,10 @@
 require('dotenv').config();
 
 const path = require('path');
-const fastify = require('fastify')({ logger: true });
+const fastify = require('fastify')({
+    logger: true,
+    trustProxy: 'loopback',
+});
 
 const config = require('./src/config');
 const { createLogger } = require('./src/utils/logger');
@@ -81,7 +84,7 @@ async function main() {
     });
 
     // ─── 3. Auth + rate-limit + error handlers (all centralized) ───
-    registerAuthHook(fastify);
+    registerAuthHook(fastify, db);
     await registerRateLimits(fastify);
     registerErrorHandlers(fastify);
 
@@ -136,21 +139,19 @@ async function main() {
         }
     });
 
-    fastify.get('/health', async () => {
+    fastify.get('/health/live', async () => ({ status: 'ok' }));
+
+    async function readiness(_request, reply) {
         try {
-            await db.query('SELECT 1');
+            await db.pool.query({ text: 'SELECT 1', query_timeout: 2000 });
             return { status: 'ok', database: 'connected', uptime: process.uptime() };
         } catch {
-            return { status: 'error', database: 'disconnected' };
+            return reply.code(503).send({ status: 'error', database: 'disconnected' });
         }
-    });
+    }
 
-    fastify.get('/health/ready', async (_request, reply) => {
-        const { runAllChecks } = require('./src/services/healthCheckService');
-        const result = await runAllChecks();
-        const code = result.status === 'ok' ? 200 : 503;
-        return reply.code(code).send(result);
-    });
+    fastify.get('/health', readiness);
+    fastify.get('/health/ready', readiness);
 
     // ─── 6. Worker endpoints (manual triggers for ops/debug) ───
     fastify.get('/api/admin/workers', async (request, reply) => {

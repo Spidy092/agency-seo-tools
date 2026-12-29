@@ -877,6 +877,7 @@ async function sitemapRoutes(fastify, options) {
 
     const { buildReports } = require('../services/sitemapReportsService');
     const { renderXml: wrapXml, renderHtmlSitemap, renderCsv, renderTxt, renderGzipped, renderXslStylesheet, renderRobotsTxt } = require('../services/sitemapExportService');
+    const { attachMarkupValidation } = require('../services/markupValidation');
     const { validateSitemapOutput } = require('../services/sitemapValidationService');
     const { getLatestForClient, getFile, getSitemapFilesForGeneration, getClientSite, buildFallbackUrlsetXml, buildFallbackSitemapIndexXml } = require('../services/sitemapPublicService');
 
@@ -886,7 +887,7 @@ async function sitemapRoutes(fastify, options) {
             body: {
                 type: 'object',
                 required: ['id'],
-                properties: { id: { type: 'string' } },
+                properties: { id: { type: 'string' }, projectId: { type: 'string', format: 'uuid' } },
             },
         },
     }, async (request, reply) => {
@@ -898,11 +899,17 @@ async function sitemapRoutes(fastify, options) {
 
         try {
             const res = await db.query(
-                `SELECT id, site_url, total_urls, xml_content, options, options_v2
-                   FROM sitemap_generations
-                  WHERE id = $1 AND agency_id = $2
-                  LIMIT 1`,
-                [id, ctx.agencyId]
+                `SELECT g.id, c.id AS client_id, g.xml_content, g.options
+                   FROM sitemap_generations g LEFT JOIN seo_clients c ON c.id = g.client_id
+                  WHERE g.id = $1 AND (
+                    (g.agency_id = $2 AND (g.client_id IS NULL OR (c.agency_id = $2 AND
+                         ($3 <> 'agent' OR c.assigned_to IS NULL OR c.assigned_to = $4))))
+                    OR (g.agency_id IS NULL AND EXISTS (
+                        SELECT 1 FROM sitemap_anon_clients a WHERE a.id = g.client_id
+                        AND a.owner_token = $5 AND a.last_used > NOW() - INTERVAL '7 days'
+                    ))
+                  ) LIMIT 1`,
+                [id, ctx.agencyId, ctx.role, ctx.userId, request.cookies?.sm_anon || null]
             );
             if (!res.rows.length) return reply.code(404).send({ success: false, error: 'Sitemap not found.' });
             const gen = res.rows[0];
@@ -946,11 +953,13 @@ async function sitemapRoutes(fastify, options) {
                 xml: gen.xml_content,
                 sitemapFiles: files,
                 pageDetails,
-                stats: { crawled: gen.total_urls },
                 opts: { splitAt: (gen.options && gen.options.splitAt) || 50000 },
             });
 
-            return { success: true, validation };
+            const attachment = await attachMarkupValidation(db, ctx, reply, {
+                kind: 'sitemap', result: validation, projectId: request.body.projectId, clientId: gen.client_id,
+            });
+            if (attachment) return { success: true, validation, ...attachment };
         } catch (err) {
             log.error({ err: err.message }, 'validate failed');
             return reply.code(500).send({ success: false, error: 'Validation failed: ' + err.message });

@@ -18,17 +18,19 @@
  *     to confirm; it only checks the cluster shape on the page that produced
  *     the hreflang list)
  *   - splitAt must not exceed Google's hard cap of 50 000
- *   - File sizes (best-effort, string length) must not exceed 50 MB
+ *   - Uncompressed UTF-8 document sizes must not exceed 50 MB
  *   - canonical URL warnings: off-site canonical, missing x-default
  *   - content-hash duplicates (when available)
  */
 
+const { SaxesParser } = require('saxes');
+const SITEMAP_NS = 'http://www.sitemaps.org/schemas/sitemap/0.9';
 const GOOGLE_MAX_URLS_PER_FILE = 50000;
 const MAX_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 const VALID_CHANGEFREQ = new Set(['always', 'hourly', 'daily', 'weekly', 'monthly', 'yearly', 'never']);
 
-function validateSitemapOutput({ xml, sitemapFiles = [], pageDetails = {}, stats = {}, opts = {} } = {}) {
+function validateSitemapOutput({ xml, sitemapFiles = [], pageDetails = {}, opts = {} } = {}) {
     const errors = [];
     const warnings = [];
     const notes = [];
@@ -41,39 +43,23 @@ function validateSitemapOutput({ xml, sitemapFiles = [], pageDetails = {}, stats
         });
     }
 
-    // ── 2. pages.length cap (un-split sitemap)
-    if (stats.crawled > GOOGLE_MAX_URLS_PER_FILE) {
-        errors.push({
-            code: 'URLS_EXCEEDED',
-            message: `Crawled ${stats.crawled} URLs but a single sitemap may contain at most ${GOOGLE_MAX_URLS_PER_FILE}.`,
-        });
+    // Validate each published XML document independently of crawl statistics.
+    const roots = Array.isArray(xml) ? xml : [xml];
+    const documents = roots.map((content, index) => ({ content, label: roots.length > 1 ? `Sitemap ${index + 1}` : 'Sitemap' }));
+    for (const [index, file] of sitemapFiles.entries()) {
+        const content = file.xml_content ?? file.xml;
+        if (!roots.includes(content)) documents.push({ content, label: file.file_name || `Child ${index + 1}` });
     }
-
-    // ── 3. File-size cap
-    const xmlStr = typeof xml === 'string' ? xml : Array.isArray(xml) ? xml.join('\n') : '';
-    if (xmlStr.length > MAX_FILE_BYTES) {
-        errors.push({
-            code: 'FILE_TOO_LARGE',
-            message: `Sitemap is ${(xmlStr.length / 1024 / 1024).toFixed(2)} MB — must be under 50 MB uncompressed.`,
-        });
-    }
-    if (Array.isArray(sitemapFiles)) {
-        for (const f of sitemapFiles) {
-            const size = (f.xml || '').length;
-            if (size > MAX_FILE_BYTES) {
-                errors.push({
-                    code: 'CHILD_FILE_TOO_LARGE',
-                    message: `Sitemap file "${f.file_name || f.index}" is ${(size / 1024 / 1024).toFixed(2)} MB — must be under 50 MB.`,
-                });
-            }
-        }
-    }
+    const xmlBytes = roots.reduce((sum, content) => sum + Buffer.byteLength(typeof content === 'string' ? content : ''), 0);
+    let locCount = 0;
+    documents.forEach((document, index) => {
+        const count = validateXmlDocument(document.content, document.label, errors, warnings);
+        if (index < roots.length) locCount += count;
+    });
 
     // ── 4. Per-page validation
-    let locCount = 0;
     for (const url of Object.keys(pageDetails)) {
         const d = pageDetails[url];
-        locCount++;
         // Fully-qualified URL
         if (!/^https?:\/\/[^\s<>"']+$/i.test(url)) {
             errors.push({ code: 'BAD_LOC', message: `Invalid <loc>: ${url}` });
@@ -169,10 +155,106 @@ function validateSitemapOutput({ xml, sitemapFiles = [], pageDetails = {}, stats
             brokenCount: broken.length,
             orphanCount: orphans.length,
             sitemapIndexFiles: sitemapFiles.length,
-            byteSize: xmlStr.length,
-            humanSize: `${(xmlStr.length / 1024).toFixed(1)} KB`,
+            byteSize: xmlBytes,
+            humanSize: `${(xmlBytes / 1024).toFixed(1)} KB`,
         },
     };
+}
+
+function validateXmlDocument(xml, label, errors, warnings) {
+    const add = (code, message) => { if (errors.length < 100) errors.push({ code, message: `${label}: ${message}` }); };
+    if (typeof xml !== 'string' || !xml.trim()) {
+        add('MISSING_XML', 'XML document is empty.');
+        return 0;
+    }
+    if (Buffer.byteLength(xml) > MAX_FILE_BYTES) {
+        add('FILE_TOO_LARGE', 'The uncompressed XML exceeds 50 MB.');
+        return 0;
+    }
+
+    const parser = new SaxesParser({ xmlns: true });
+    let depth = 0, root, entry, active, count = 0, entries = 0, origin;
+    const locs = new Set();
+    parser.on('error', error => { throw error; });
+    parser.on('doctype', () => { throw new Error('DOCTYPE declarations are outside the supported sitemap format'); });
+    parser.on('xmldecl', declaration => {
+        if (declaration.encoding && !/^utf-8$/i.test(declaration.encoding)) add('BAD_ENCODING', 'Use UTF-8 encoding.');
+    });
+    parser.on('opentag', tag => {
+        depth++;
+        if (depth === 1) {
+            root = tag.local;
+            if (!['urlset', 'sitemapindex'].includes(root) || tag.uri !== SITEMAP_NS) {
+                add('BAD_ROOT', 'Expected a urlset or sitemapindex in the Sitemap protocol namespace.');
+            }
+        } else if (depth === 2 && tag.uri === SITEMAP_NS) {
+            if (tag.local === (root === 'sitemapindex' ? 'sitemap' : 'url')) {
+                entries++;
+                entry = Object.create(null);
+            } else add('BAD_ENTRY', 'The document contains an unexpected sitemap entry.');
+        } else if (depth === 3 && entry && tag.uri === SITEMAP_NS &&
+            ['loc', 'lastmod', 'priority', 'changefreq'].includes(tag.local)) {
+            entry[tag.local] = (entry[tag.local] || 0) + 1;
+            if (tag.local !== 'loc' && entry[tag.local] > 1) add('FIELD_CARDINALITY', `Only one <${tag.local}> is allowed per entry.`);
+            if (root === 'sitemapindex' && ['priority', 'changefreq'].includes(tag.local)) {
+                add('BAD_INDEX_FIELD', `<${tag.local}> is only allowed in a URL entry.`);
+            }
+            active = { key: tag.local, value: '' };
+        } else if (active) {
+            add('BAD_FIELD', `<${active.key}> must contain only text.`);
+        }
+    });
+    const append = text => { if (active && active.value.length < 2100) active.value += text.slice(0, 2100); };
+    parser.on('text', append);
+    parser.on('cdata', append);
+    parser.on('closetag', () => {
+        if (depth === 3 && entry && active) {
+            const { key } = active;
+            const value = active.value.trim();
+            if (key === 'loc') {
+                count++;
+                try {
+                    const url = new URL(value);
+                    if (!/^https?:\/\//i.test(value) || /[\s<>"]/.test(value) || value.length >= 2048 ||
+                        url.username || url.password || url.hash) throw new Error('Invalid loc');
+                    if (origin && url.origin !== origin) add('MIXED_ORIGINS', 'Entries must share one protocol, host and port.');
+                    origin ||= url.origin;
+                    if (locs.has(url.href) && warnings.length < 100) warnings.push({ code: 'DUPLICATE_LOC', message: `${label}: Repeated location ${value}` });
+                    locs.add(url.href);
+                } catch {
+                    add('BAD_LOC', 'Expected an absolute HTTP(S) location under 2,048 characters, without credentials or a fragment.');
+                }
+            } else if (key === 'priority' && (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) || Number(value) > 1)) {
+                add('BAD_XML_PRIORITY', 'Priority must be a decimal between 0 and 1.');
+            } else if (key === 'changefreq' && !VALID_CHANGEFREQ.has(value)) {
+                add('BAD_XML_CHANGEFREQ', 'Change frequency must be one of the sitemap protocol values.');
+            } else if (key === 'lastmod' && !isLastmod(value)) {
+                add('BAD_XML_LASTMOD', 'Last modification must be a valid date or a date-time with a time zone.');
+            }
+            active = null;
+        }
+        if (depth === 2 && entry) {
+            if (entry.loc !== 1) add('LOC_CARDINALITY', 'Each entry needs exactly one direct loc element.');
+            entry = null;
+        }
+        depth--;
+    });
+    try {
+        parser.write(xml).close();
+        if (!entries) add('EMPTY_SITEMAP', 'The document contains no sitemap entries.');
+        if (entries > GOOGLE_MAX_URLS_PER_FILE) add('URLS_EXCEEDED', 'The document exceeds 50,000 entries.');
+    } catch (error) {
+        add('INVALID_XML', error.message);
+    }
+    return count;
+}
+
+function isLastmod(value) {
+    if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) return false;
+    const day = value.slice(0, 10);
+    const parsed = new Date(day);
+    return Number.isFinite(Date.parse(value)) && Number.isFinite(parsed.getTime()) &&
+        parsed.toISOString().slice(0, 10) === day;
 }
 
 function containsXmlControlChars(value) {

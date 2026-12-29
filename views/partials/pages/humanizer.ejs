@@ -2,7 +2,7 @@
                 <div class="ed-page-header">
                     <div>
                         <div class="ed-eyebrow">Content system</div>
-                        <h2>Make copy publishable, not merely different.</h2>
+                        <h2>Content editor and Humanizer</h2>
                         <p>Refine a draft, preserve its facts and search intent, then review the evidence before it reaches a client or CMS.</p>
                     </div>
                     <div class="ed-page-actions">
@@ -29,6 +29,11 @@
                             <div><span class="ed-status-dot ed-status-dot-amber"></span><strong>Review</strong><small>Heuristics guide review; they do not prove authorship.</small></div>
                         </div>
                         <div class="card-body">
+                            <div class="form-group">
+                                <label for="editorBrief">Saved brief</label>
+                                <select id="editorBrief"><option value="">No brief attached</option></select>
+                                <div id="editorBriefReference" hidden></div>
+                            </div>
                             <div class="form-group">
                                 <label for="humanizerInput">Source draft</label>
                                 <textarea id="humanizerInput" placeholder="Paste the draft you want to refine…" style="min-height:220px;width:100%;padding:16px;border:1px solid #e5e7eb;border-radius:12px;resize:vertical;font-family:inherit;"></textarea>
@@ -116,6 +121,8 @@
                                     <span>Preserve HTML formatting and links if the source contains markup</span>
                                 </label>
                             </div>
+                            <label><input type="checkbox" id="humanizerAiConsent"> Send this draft and writing sample to the configured AI provider</label>
+                            <button type="button" class="btn btn-outline" id="openManualEditor">Edit locally</button>
                             <button class="btn btn-primary" id="humanizeBtn" style="width: 220px; justify-content: center; height: 50px; font-weight: 600;">
                                 <i class="fas fa-wand-magic-sparkles"></i> Refine draft
                             </button>
@@ -172,6 +179,7 @@
                             </div>
                             <div class="card-body">
                                 <p id="humanizerSummary" style="margin-bottom:14px;color:#4b5563;"></p>
+                                <div id="humanizerAiUsage"></div>
                                 <div id="humanizerChanges" style="display:flex;flex-wrap:wrap;gap:10px;"></div>
                                 <div id="humanizerWarnings" style="margin-top:14px;"></div>
                             </div>
@@ -207,6 +215,17 @@
                                 </div>
                                 <textarea id="humanizerOutput" style="min-height:260px;width:100%;padding:16px;border:1px solid #e5e7eb;border-radius:12px;resize:vertical;font-family:inherit;"></textarea>
                                 <div id="humanizerDiffContainer" style="display:none; min-height:260px; width:100%; padding:16px; border:1px solid #e5e7eb; border-radius:12px; background:#fafafa; overflow-y:auto; white-space:pre-wrap; font-family:inherit; font-size:14px; line-height:1.6; color:#1f2937;"></div>
+                                <section aria-labelledby="editorialReviewHeading" style="margin-top:16px;">
+                                    <h4 id="editorialReviewHeading">Editorial review</h4>
+                                    <p>Compare the current edit with the source draft, then check claims, attribution and qualifiers against your references.</p>
+                                    <button type="button" class="btn btn-sm btn-outline" id="compareEditorialDraft">Check factual differences</button>
+                                    <p id="editorialStatus" role="status"></p>
+                                    <ul id="editorialFindings"></ul>
+                                    <label for="editorialNotes">Review notes</label>
+                                    <textarea id="editorialNotes" rows="3" maxlength="2000"></textarea>
+                                    <label><input type="checkbox" id="editorialConfirmed"> I reviewed the claims, sources and changes in this draft</label>
+                                    <button type="button" class="btn btn-sm btn-primary" id="recordEditorialReview">Record editorial review</button>
+                                </section>
                             </div>
                         </div>
 

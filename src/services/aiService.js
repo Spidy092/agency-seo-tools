@@ -21,12 +21,14 @@ async function analyzeComparison(comparisonData) {
 
     log.info({ myDomain, competitorDomain, keyword }, 'performing AI expert analysis');
 
-    // Prepare the prompt
+    // Prepare the prompt (null = unavailable, 0 = genuine zero — do not conflate)
+    const formatAuthority = (v) => (v === null || v === undefined ? 'Unavailable (OpenPageRank not collected)' : String(v));
     const prompt = `
         As an expert SEO consultant, analyze the following comparison between my website (${myDomain}) and my competitor (${competitorDomain}) for the target keyword: "${keyword}".
+        This is AI interpretation of measured observations, not measured fact. Do not invent missing metrics.
         
-        DATA:
-        - My OpenPageRank: ${scores.domainAuthority?.mine || 'Unknown'} (vs Competitor: ${scores.domainAuthority?.competitor || 'Unknown'})
+        DATA (observed page/crawl signals; authority is OpenPageRank where collected):
+        - My OpenPageRank: ${formatAuthority(scores.domainAuthority?.mine)} (vs Competitor: ${formatAuthority(scores.domainAuthority?.competitor)})
         - My Word Count: ${scores.content?.wordCount?.mine || 0} (vs Competitor: ${scores.content?.wordCount?.competitor || 0})
         - My Keyword Density: ${scores.content?.keywordDensity?.mine || 0}% (vs Competitor: ${scores.content?.keywordDensity?.competitor || 0}%)
         - My SEO Score: ${scores.seo?.scores?.mine || 0}/100 (vs Competitor: ${scores.seo?.scores?.competitor || 0}/100)

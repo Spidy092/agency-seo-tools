@@ -52,9 +52,9 @@ async function sendEmail({ to, subject, text, html, attachments }) {
         mailOptions.attachments = attachments;
     }
 
-    log.info({ to: recipients, subject }, 'sending email');
+    log.info('submitting email to SMTP');
     const result = await transporter.sendMail(mailOptions);
-    log.info({ to: recipients, messageId: result.messageId }, 'email sent');
+    log.info({ messageId: result.messageId }, 'SMTP submission completed');
     return result;
 }
 

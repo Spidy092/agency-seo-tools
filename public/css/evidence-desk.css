@@ -629,7 +629,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .ed-trust-note p { margin: 4px 0 0; color: var(--ed-muted); font-size: 10px; line-height: 1.45; }
 .ed-report-main { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .ed-source-overview, .ed-report-preview, .ed-saved-reports { overflow: hidden; }
-.ed-source-coverage { display: grid; grid-template-columns: repeat(4, 1fr); }
+.ed-source-coverage { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); }
 .ed-coverage-item { display: flex; align-items: center; gap: 9px; min-height: 76px; padding: 13px 15px; border-right: 1px solid var(--ed-line); }
 .ed-coverage-item:last-child { border-right: 0; }
 .ed-coverage-icon { width: 25px; height: 25px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; background: var(--ed-canvas); color: var(--ed-muted); font-size: 10px; }
@@ -753,10 +753,22 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     .ed-context-item:nth-child(-n + 2) { border-bottom: 1px solid var(--ed-line); }
     .ed-work-grid, .ed-report-layout { grid-template-columns: 1fr; }
     .ed-report-builder { position: static; }
-    .ed-source-coverage { grid-template-columns: repeat(2, 1fr); }
-    .ed-coverage-item:nth-child(2) { border-right: 0; }
-    .ed-coverage-item:nth-child(-n + 2) { border-bottom: 1px solid var(--ed-line); }
+    .ed-source-coverage { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ed-report-header-note { display: none; }
+}
+@media (max-width: 600px) {
+    .ed-report-page,
+    .ed-report-page > *,
+    .ed-report-layout,
+    .ed-report-main { min-width: 0; }
+    .ed-report-page .ed-display,
+    .ed-report-page .ed-page-description { max-width: 100%; overflow-wrap: anywhere; }
+    .ed-report-context { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ed-report-step { min-width: 0; padding: 12px 10px; }
+    .ed-report-step + .ed-report-step { padding-left: 10px; }
+    .ed-report-step:nth-child(3) { border-left: 0; }
+    .ed-report-page .ed-panel-heading { align-items: flex-start; flex-wrap: wrap; }
+    .ed-report-page .ed-panel-actions { width: 100%; }
 }
 @media (max-width: 375px) {
     .content { padding-left: 12px; padding-right: 12px; }
@@ -1157,3 +1169,48 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
 .ed-panel-table .table-empty p {
     font-size: 11px;
 }
+
+.ed-workspace-context {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 19rem));
+    gap: .75rem 1rem;
+    padding: .75rem clamp(.75rem, 3vw, 2rem);
+    border-bottom: 1px solid var(--border);
+}
+.ed-workspace-context label {
+    display: grid;
+    min-width: 0;
+    gap: .25rem;
+    font-size: .8rem;
+    font-weight: 600;
+}
+.ed-workspace-context select {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.75rem;
+}
+.ed-workspace-context [role="status"] { grid-column: 1 / -1; }
+.ed-project-handoffs { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .75rem; }
+.ed-project-handoffs button { min-height: 2.75rem; }
+#pdEvidenceList { margin: 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+#pdEvidenceList li + li { margin-block-start: .65rem; }
+
+.main-content { min-width: 0; }
+@media (max-width: 768px) {
+    .header-left, .header-title-area { min-width: 0; }
+    .header-title-area { overflow-wrap: anywhere; }
+    .header-right, .menu-toggle { flex-shrink: 0; }
+    #page-project-dashboard .card { min-width: 0; }
+    #page-project-dashboard .card-header { flex-wrap: wrap; }
+    #page-project-dashboard .pd-row { grid-template-columns: minmax(0, 1fr); }
+    #page-project-dashboard .pd-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 768px) {
+    #page-project-dashboard .project-dashboard-header > .card-body { padding: 1rem; }
+    #page-project-dashboard .pdh-top { gap: .75rem; }
+    #page-project-dashboard .pdh-meta { gap: .5rem; margin-top: .75rem; padding-top: .75rem; }
+    #page-project-dashboard #pdProjectSelect { display: none; }
+}
+
+#researchTaskActions[hidden] { display: none; }

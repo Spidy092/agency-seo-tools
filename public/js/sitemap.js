@@ -266,16 +266,18 @@
     $('smQuickValidateBtn').addEventListener('click', async () => {
         const ctx = window.sitemapPro ? window.sitemapPro.getLastContext() : null;
         if (!ctx || !ctx.savedId) { showToast('Save the sitemap first to validate.', 'error'); return; }
+        const projectId = window.workspaceContext?.get().projectId || '';
         try {
             const res = await fetch('/api/sitemap/validate', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id: ctx.savedId })
+                body: JSON.stringify({ id: ctx.savedId, projectId: projectId || undefined })
             });
             const data = await res.json();
             if (!res.ok || !data.success) throw new Error(data.error || 'Validation failed');
+            window.renderSavedSitemapValidation?.(data, projectId);
             const v = data.validation;
             const msg = v.ok
-                ? `✅ Sitemap passes Google spec checks (${v.summary.humanSize})`
+                ? `✅ Passed local sitemap checks (${v.summary.humanSize})`
                 : `❌ ${v.errors.length} errors, ${v.warnings.length} warnings`;
             showToast(msg, v.ok ? 'success' : 'error');
         } catch (err) { showToast(err.message, 'error'); }

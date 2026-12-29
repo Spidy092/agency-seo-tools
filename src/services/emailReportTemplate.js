@@ -49,20 +49,20 @@ function renderEmailReport(report) {
     <table width="100%" cellpadding="0" cellspacing="0">
     <tr>
         <td width="120" align="center" style="padding-right:16px;">
-            <div style="width:80px;height:80px;border-radius:50%;background:${scoreColor(ai.overallHealthScore || s.technicalScore || 0)};color:#fff;font-size:28px;font-weight:700;line-height:80px;text-align:center;">${ai.overallHealthScore || s.technicalScore || '—'}</div>
-            <div style="font-size:11px;color:#64748b;margin-top:6px;">Health Score</div>
+            <div style="width:80px;height:80px;border-radius:50%;background:#334155;color:#fff;font-size:13px;font-weight:700;line-height:80px;text-align:center;">Evidence</div>
+            <div style="font-size:11px;color:#64748b;margin-top:6px;">AI labelled · no health %</div>
         </td>
         <td>
             <table width="100%" cellpadding="0" cellspacing="0">
             <tr>
-                ${statCell('Keywords', s.totalKeywordsTracked || 0)}
-                ${statCell('Top 10', s.top10Count || 0)}
-                ${statCell('Top 3', s.top3Count || 0)}
+                ${statCell('Keywords', s.trackedKeywords ?? s.totalKeywordsTracked ?? 0)}
+                ${statCell('Top 10', s.top10 ?? s.top10Count ?? 0)}
+                ${statCell('Top 3', s.top3 ?? s.top3Count ?? 0)}
             </tr>
             <tr>
                 ${statCell('Avg Position', s.avgPosition ? s.avgPosition.toFixed(1) : '—')}
-                ${statCell('Improved', '+' + (s.improvedCount || 0), '#10b981')}
-                ${statCell('Dropped', '−' + (s.droppedCount || 0), '#ef4444')}
+                ${statCell('Improved', '+' + (s.improved ?? s.improvedCount ?? 0), '#10b981')}
+                ${statCell('Dropped', '−' + (s.dropped ?? s.droppedCount ?? 0), '#ef4444')}
             </tr>
             </table>
         </td>
@@ -70,6 +70,14 @@ function renderEmailReport(report) {
     </table>
 </td></tr>
 
+${data?.completedTaskEvidence?.length ? `
+<tr><td style="padding:24px 28px 0;">
+    <h2>Completed work and source records</h2>
+    <ul>${data.completedTaskEvidence.map(task => `<li style="margin-bottom:8px;">
+        <strong>${escHtml(task.title)}</strong> · ${escHtml(task.projectName)} · ${escHtml(String(task.completedAt).slice(0, 10))}<br>
+        Task ${escHtml(task.taskId)} · ${escHtml(task.sources.map(source => source.label + (source.id ? ' #' + source.id : '')).join(' · ') || 'No source record linked')}
+    </li>`).join('')}</ul>
+</td></tr>` : ''}
 ${ai.keyWins && ai.keyWins.length ? `
 <!-- Key Wins -->
 <tr><td style="padding:20px 28px 0;">
@@ -87,8 +95,9 @@ ${ai.keyIssues && ai.keyIssues.length ? `
 <!-- Estimated Traffic -->
 <tr><td style="padding:20px 28px 0;">
     <div style="background:#f8fafc;border-radius:8px;padding:16px;text-align:center;">
-        <div style="font-size:28px;font-weight:700;color:#6366f1;">${(s.estimatedMonthlyTraffic || 0).toLocaleString()}</div>
-        <div style="font-size:12px;color:#64748b;">Estimated Monthly Organic Visits</div>
+        <div style="font-size:28px;font-weight:700;color:#6366f1;">${s.estimatedMonthlyTraffic === null || s.estimatedMonthlyTraffic === undefined ? 'Unavailable' : Number(s.estimatedMonthlyTraffic).toLocaleString()}</div>
+        <div style="font-size:12px;color:#64748b;">Estimated Monthly Organic Visits (CTR proxy; unavailable volumes excluded)</div>
+        ${s.trafficNote ? `<div style="font-size:11px;color:#94a3b8;margin-top:4px;">${escHtml(s.trafficNote)}</div>` : ''}
     </div>
 </td></tr>
 

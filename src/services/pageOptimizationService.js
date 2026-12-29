@@ -632,22 +632,29 @@ function buildTitleMetaAction({ titleIssues, descIssues, keyword, myTitle, myDes
 }
 
 function buildFaqSchemaSnippet(keyword) {
-    return `{
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
-  "mainEntity": [
-    {
-      "@type": "Question",
-      "name": "What is ${keyword}?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Short answer that addresses the searcher intent for "${keyword}"." }
-    },
-    {
-      "@type": "Question",
-      "name": "How much does ${keyword} cost?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Typical price ranges and the variables that affect the cost." }
-    }
-  ]
-}`;
+    const cleanKw = String(keyword || '').replace(/"/g, '\\"');
+    return JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": `What is ${cleanKw}?`,
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": `Comprehensive guide and answers addressing search intent for ${cleanKw}.`,
+                },
+            },
+            {
+                "@type": "Question",
+                "name": `How much does ${cleanKw} cost?`,
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": `Typical price ranges and key factors that determine the cost of ${cleanKw}.`,
+                },
+            },
+        ],
+    }, null, 2);
 }
 
 function buildEntityAction({ missingEntities, kwInTitle, kwInH1, kwInFirst100, keyword, myDensity, avgCompDensity }) {

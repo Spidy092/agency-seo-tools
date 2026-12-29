@@ -1,4 +1,5 @@
-let seoPerfLoaded = false;
+let seoPerfClientsRequest;
+let seoPerfRequest = 0;
 
 function seoPerfEscape(value) {
     return String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -11,12 +12,14 @@ function seoPerfEscape(value) {
 }
 
 function seoPerfNumber(value) {
-    const n = Number(value) || 0;
+    if (value == null) return 'Unavailable';
+    const n = Number(value);
     return n.toLocaleString();
 }
 
 function seoPerfPct(value) {
-    const n = Number(value) || 0;
+    if (value == null) return 'Unavailable';
+    const n = Number(value);
     return `${n.toFixed(1)}%`;
 }
 
@@ -25,12 +28,18 @@ async function initSeoPerformancePage() {
     const refresh = document.getElementById('seoPerfRefreshBtn');
     if (!select) return;
 
-    if (!seoPerfLoaded) {
+    if (!seoPerfClientsRequest) {
         refresh?.addEventListener('click', () => loadSeoPerformanceData());
-        await loadSeoPerformanceClients();
-        seoPerfLoaded = true;
+        select.addEventListener('change', () => {
+            const current = window.workspaceContext.get();
+            window.workspaceContext.set(select.value, select.value === current.clientId ? current.projectId : '');
+            loadSeoPerformanceData();
+        });
+        seoPerfClientsRequest = loadSeoPerformanceClients();
     }
 
+    await Promise.all([seoPerfClientsRequest, window.workspaceContext.ready()]);
+    select.value = window.workspaceContext.get().clientId;
     await loadSeoPerformanceData();
 }
 
@@ -43,7 +52,7 @@ async function loadSeoPerformanceClients() {
         const data = await res.json();
         const clients = data.clients || [];
         select.innerHTML = clients.length
-            ? clients.map(client => `<option value="${seoPerfEscape(client.id)}">${seoPerfEscape(client.name)}${client.ga4_property_id ? '' : ' (GA4 not connected)'}</option>`).join('')
+            ? '<option value="">Choose a client</option>' + clients.map(client => `<option value="${seoPerfEscape(client.id)}">${seoPerfEscape(client.name)}${client.ga4_property_id ? '' : ' (GA4 not connected)'}</option>`).join('')
             : '<option value="">No clients found</option>';
     } catch (err) {
         select.innerHTML = '<option value="">Could not load clients</option>';
@@ -52,11 +61,18 @@ async function loadSeoPerformanceClients() {
 
 async function loadSeoPerformanceData() {
     const clientId = document.getElementById('seoPerfClientSelect')?.value;
-    if (!clientId) return;
+    const revision = ++seoPerfRequest;
 
     const kpis = document.getElementById('seoPerfKpis');
     const opportunities = document.getElementById('seoPerfOpportunities');
     const keywordPages = document.getElementById('seoPerfKeywordPages');
+
+    if (!clientId) {
+        if (kpis) kpis.textContent = 'Choose a client to view its stored performance.';
+        opportunities?.replaceChildren();
+        keywordPages?.replaceChildren();
+        return;
+    }
 
     if (kpis) kpis.innerHTML = '<div class="card"><p class="text-muted">Loading SEO performance...</p></div>';
     if (opportunities) opportunities.innerHTML = '<p class="text-muted">Loading opportunities...</p>';
@@ -69,11 +85,13 @@ async function loadSeoPerformanceData() {
             fetch(`/api/seo-performance/keyword-pages/${encodeURIComponent(clientId)}?limit=30`).then(r => r.json()),
         ]);
 
+        if (revision !== seoPerfRequest) return;
+        if (![overviewRes, oppRes, keywordRes].every(response => response.ok)) throw new Error('Could not load stored performance.');
         renderSeoPerformanceKpis(overviewRes.data || {});
         renderSeoPerformanceOpportunities(oppRes.data || []);
         renderSeoPerformanceKeywordPages(keywordRes.data || []);
     } catch (err) {
-        if (kpis) kpis.innerHTML = `<div class="card"><p class="text-danger">${seoPerfEscape(err.message || 'Could not load SEO performance.')}</p></div>`;
+        if (revision === seoPerfRequest && kpis) kpis.innerHTML = `<div class="card"><p class="text-danger">${seoPerfEscape(err.message || 'Could not load SEO performance.')}</p></div>`;
     }
 }
 
@@ -82,14 +100,16 @@ function renderSeoPerformanceKpis(data) {
     if (!el) return;
 
     const cards = [
-        ['Organic Clicks', seoPerfNumber(data.clicks), 'fa-mouse-pointer'],
-        ['Organic Sessions', seoPerfNumber(data.sessions), 'fa-chart-line'],
-        ['SEO Conversions', seoPerfNumber(data.conversions), 'fa-bullseye'],
+        ['Sampled GSC page clicks', seoPerfNumber(data.clicks), 'fa-mouse-pointer'],
+        ['Sampled GA4 page views', seoPerfNumber(data.views), 'fa-chart-line'],
         ['CTR', seoPerfPct(data.ctrPct), 'fa-percent'],
         ['Pages Analyzed', seoPerfNumber(data.pagesAnalyzed), 'fa-file-lines'],
         ['High Priority Issues', seoPerfNumber(data.highPriorityIssues), 'fa-triangle-exclamation'],
     ];
 
+    const windows = [['GSC', data.gscWindow], ['GA4', data.ga4Window]].map(([source, window]) =>
+        window ? `${source} ${window.property} · ${window.start} to ${window.end}` : `${source} window unavailable`
+    );
     el.innerHTML = cards.map(([label, value, icon]) => `
         <div class="metric-card">
             <div class="metric-header">
@@ -98,7 +118,7 @@ function renderSeoPerformanceKpis(data) {
             </div>
             <div class="metric-value">${value}</div>
         </div>
-    `).join('');
+    `).join('') + `<p>${windows.map(seoPerfEscape).join('<br>')}<br>Totals cover up to 200 stored pages. GA4 views include all traffic sources.</p>`;
 }
 
 function renderSeoPerformanceOpportunities(rows) {
@@ -106,28 +126,46 @@ function renderSeoPerformanceOpportunities(rows) {
     if (!el) return;
 
     if (!rows.length) {
-        el.innerHTML = '<p class="text-muted">No combined opportunities yet. Sync GSC and GA4 for this client first.</p>';
+        el.innerHTML = '<p class="text-muted">No supported opportunities in the stored Search Console page sample.</p>';
         return;
     }
 
+    const context = window.workspaceContext.get();
     el.innerHTML = `
-        <table class="data-table premium">
-            <thead><tr><th>Page</th><th>Issue</th><th>Clicks</th><th>Sessions</th><th>Bounce</th><th>Conversions</th><th>Action</th></tr></thead>
+        <div class="ed-table-wrap"><table class="data-table premium">
+            <thead><tr><th>Page</th><th>Issue</th><th>Clicks</th><th>GA4 page views</th><th>Action</th></tr></thead>
             <tbody>
-                ${rows.map(row => `
+                ${rows.map((row, index) => `
                     <tr>
                         <td style="max-width:260px;word-break:break-word;">${seoPerfEscape(row.page || row.normalizedUrl)}</td>
                         <td><span class="badge">${seoPerfEscape(row.insightTitle)}</span></td>
                         <td>${seoPerfNumber(row.clicks)}</td>
-                        <td>${seoPerfNumber(row.sessions)}</td>
-                        <td>${seoPerfPct(row.bounceRate)}</td>
-                        <td>${seoPerfNumber(row.conversions)}</td>
-                        <td>${seoPerfEscape(row.recommendedAction)}</td>
+                        <td>${seoPerfNumber(row.views)}</td>
+                        <td>${seoPerfEscape(row.recommendedAction)}
+                            ${context.projectId ? `<button type="button" class="btn btn-outline" data-performance-task="${index}">Create task</button>` : ''}
+                        </td>
                     </tr>
                 `).join('')}
             </tbody>
-        </table>
+        </table></div>
     `;
+    el.querySelectorAll('[data-performance-task]').forEach(button => button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+            const row = rows[Number(button.dataset.performanceTask)];
+            const response = await fetch(`/api/seo-performance/create-tasks/${encodeURIComponent(context.clientId)}`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ projectId: context.projectId, normalizedUrl: row.normalizedUrl }),
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || 'Could not create a task');
+            button.textContent = 'Task added';
+            if (window.workspaceContext.get().projectId === context.projectId) navigateTo('tasks');
+        } catch (err) {
+            button.disabled = false;
+            showError(err.message);
+        }
+    }));
 }
 
 function renderSeoPerformanceKeywordPages(rows) {
@@ -141,7 +179,7 @@ function renderSeoPerformanceKeywordPages(rows) {
 
     el.innerHTML = `
         <table class="data-table premium">
-            <thead><tr><th>Keyword</th><th>Page</th><th>Clicks</th><th>Impr.</th><th>CTR</th><th>Pos.</th><th>Sessions</th><th>Conv.</th></tr></thead>
+            <thead><tr><th>Keyword</th><th>Page</th><th>Clicks</th><th>Impr.</th><th>CTR</th><th>Pos.</th></tr></thead>
             <tbody>
                 ${rows.map(row => `
                     <tr>
@@ -150,9 +188,7 @@ function renderSeoPerformanceKeywordPages(rows) {
                         <td>${seoPerfNumber(row.clicks)}</td>
                         <td>${seoPerfNumber(row.impressions)}</td>
                         <td>${seoPerfPct(row.ctrPct)}</td>
-                        <td>${Number(row.avgPosition || 0).toFixed(1)}</td>
-                        <td>${seoPerfNumber(row.sessions)}</td>
-                        <td>${seoPerfNumber(row.conversions)}</td>
+                        <td>${row.avgPosition == null ? 'Unavailable' : Number(row.avgPosition).toFixed(1)}</td>
                     </tr>
                 `).join('')}
             </tbody>

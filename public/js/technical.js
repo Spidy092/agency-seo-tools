@@ -10,14 +10,23 @@ const TECHNICAL_CATEGORY_LABELS = {
 
 const TECHNICAL_SEV_ORDER = { critical: 0, important: 1, good: 2 };
 let lastTechnicalResult = null;
+let lastTechnicalAuditId = null;
 let pageSpeedClientsCache = [];
+let technicalClientsCache = [];
 
 document.addEventListener('DOMContentLoaded', () => {
-    document.getElementById('technical-audit-btn')?.addEventListener('click', runTechnicalAudit);
+    document.getElementById('technical-audit-btn')?.addEventListener('click', () => runTechnicalAudit());
+    document.getElementById('technical-recheck-btn')?.addEventListener('click', () => {
+        if (!lastTechnicalAuditId) return showToast('Load an audit before rechecking it.', 'error');
+        runTechnicalAudit({ recheckOfAuditId: lastTechnicalAuditId });
+    });
     document.getElementById('pagespeed-check-btn')?.addEventListener('click', runPageSpeedCheck);
     document.getElementById('pagespeed-refresh-history-btn')?.addEventListener('click', loadPageSpeedHistory);
-    document.getElementById('pagespeed-client-select')?.addEventListener('change', handlePageSpeedClientChange);
-    loadPageSpeedClients();
+    document.getElementById('pagespeed-client-select')?.addEventListener('change', event => {
+        const { clientId, projectId } = window.workspaceContext.get();
+        window.workspaceContext.set(event.target.value, clientId === event.target.value ? projectId : '');
+        applyPageSpeedWorkspace();
+    });
     document.getElementById('technical-site-input')?.addEventListener('keypress', (event) => {
         if (event.key === 'Enter') {
             runTechnicalAudit();
@@ -32,9 +41,108 @@ document.addEventListener('DOMContentLoaded', () => {
     // Technical SEO additions
     document.getElementById('technical-load-btn')?.addEventListener('click', loadPastAudit);
     document.getElementById('technical-export-csv-btn')?.addEventListener('click', exportTechnicalCSV);
+    document.getElementById('technical-client-select')?.addEventListener('change', (event) => {
+        window.workspaceContext.set(event.target.value, '');
+        handleTechnicalClientChange();
+    });
+    document.getElementById('technical-project-select')?.addEventListener('change', (event) => {
+        window.workspaceContext.set(document.getElementById('technical-client-select').value, event.target.value);
+        if (lastTechnicalResult) renderTechnicalIssues(lastTechnicalResult.issues || []);
+    });
     loadTechnicalHistory();
 });
 
+async function loadTechnicalClients() {
+    const select = document.getElementById('technical-client-select');
+    if (!select) return;
+    try {
+        const response = await fetch('/api/clients');
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not load clients');
+        technicalClientsCache = data.clients || [];
+        select.innerHTML = '<option value="">No client selected</option>' + technicalClientsCache.map((client) => `
+            <option value="${technicalEscHtml(client.id)}">${technicalEscHtml(client.name)}</option>
+        `).join('');
+    } catch (err) {
+        console.warn('Could not load technical audit clients:', err.message);
+    }
+}
+
+async function handleTechnicalClientChange() {
+    const clientSelect = document.getElementById('technical-client-select');
+    const projectSelect = document.getElementById('technical-project-select');
+    const clientId = clientSelect?.value;
+    const selectedClient = technicalClientsCache.find((client) => client.id === clientId);
+    if (!projectSelect) return;
+
+    projectSelect.innerHTML = '<option value="">Choose a project...</option>';
+    projectSelect.disabled = true;
+    if (selectedClient?.website_url) {
+        const urlInput = document.getElementById('technical-site-input');
+        if (urlInput) urlInput.value = selectedClient.website_url;
+    }
+    if (!clientSelect?.value) {
+        if (lastTechnicalResult) renderTechnicalIssues(lastTechnicalResult.issues || []);
+        return;
+    }
+
+    try {
+        const response = await fetch(`/api/clients/${encodeURIComponent(clientSelect.value)}/projects`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not load projects');
+        if (clientSelect.value !== clientId) return;
+        projectSelect.innerHTML = '<option value="">Choose a project...</option>' + (data.projects || []).map((project) => `
+            <option value="${technicalEscHtml(project.id)}">${technicalEscHtml(project.name)}</option>
+        `).join('');
+        projectSelect.disabled = false;
+    } catch (err) {
+        projectSelect.innerHTML = '<option value="">Projects could not be loaded</option>';
+        showToast(err.message || 'Could not load projects', 'error');
+    }
+    if (lastTechnicalResult) renderTechnicalIssues(lastTechnicalResult.issues || []);
+}
+
+async function applyTechnicalWorkspace() {
+    await window.workspaceContext.ready();
+    if (!technicalClientsCache.length) await loadTechnicalClients();
+    const { clientId, projectId } = window.workspaceContext.get();
+    const client = document.getElementById('technical-client-select');
+    const project = document.getElementById('technical-project-select');
+    if (!client || !project || (client.value === clientId && project.value === projectId)) return;
+    lastTechnicalAuditId = null;
+    lastTechnicalResult = null;
+    document.getElementById('technical-results').style.display = 'none';
+    await selectTechnicalAuditContext(clientId, projectId);
+}
+
+async function selectTechnicalAuditContext(clientId, projectId) {
+    const clientSelect = document.getElementById('technical-client-select');
+    const projectSelect = document.getElementById('technical-project-select');
+    if (!clientSelect || !projectSelect) return;
+
+    clientSelect.value = clientId || '';
+    await handleTechnicalClientChange();
+    if (clientSelect.value === (clientId || '')) projectSelect.value = projectId || '';
+}
+
+
+let pageSpeedContext = {};
+let pageSpeedClientsRequest;
+
+async function applyPageSpeedWorkspace() {
+    pageSpeedClientsRequest ||= loadPageSpeedClients();
+    await Promise.all([pageSpeedClientsRequest, window.workspaceContext.ready()]);
+    const next = window.workspaceContext.get();
+    const select = document.getElementById('pagespeed-client-select');
+    const changed = next.clientId !== pageSpeedContext.clientId || next.projectId !== pageSpeedContext.projectId;
+    pageSpeedContext = next;
+    select.value = next.clientId;
+    if (changed) {
+        document.getElementById('pagespeed-results').style.display = 'none';
+        document.getElementById('pagespeed-history-list').replaceChildren();
+    }
+    handlePageSpeedClientChange(changed);
+}
 
 async function loadPageSpeedClients() {
     const select = document.getElementById('pagespeed-client-select');
@@ -46,18 +154,17 @@ async function loadPageSpeedClients() {
         select.innerHTML = '<option value="">No client selected</option>' + pageSpeedClientsCache.map(client => `
             <option value="${technicalEscHtml(client.id)}" data-url="${technicalEscHtml(client.website_url || '')}">${technicalEscHtml(client.name)}${client.website_url ? ' - ' + technicalEscHtml(client.website_url) : ''}</option>
         `).join('');
-        loadPageSpeedHistory();
     } catch (err) {
         console.warn('Could not load clients for PageSpeed:', err.message);
     }
 }
 
-function handlePageSpeedClientChange() {
+function handlePageSpeedClientChange(changed) {
     const select = document.getElementById('pagespeed-client-select');
     const urlInput = document.getElementById('pagespeed-url-input');
     const selected = select?.options[select.selectedIndex];
     const website = selected?.dataset?.url || '';
-    if (website && urlInput) {
+    if (changed && urlInput) {
         urlInput.value = website;
     }
     loadPageSpeedHistory();
@@ -66,11 +173,15 @@ function handlePageSpeedClientChange() {
 async function loadPageSpeedHistory() {
     const container = document.getElementById('pagespeed-history-list');
     if (!container) return;
-    const clientId = document.getElementById('pagespeed-client-select')?.value || '';
+    const context = pageSpeedContext;
     try {
-        const url = clientId ? `/api/technical/pagespeed/checks?clientId=${encodeURIComponent(clientId)}` : '/api/technical/pagespeed/checks';
+        const params = new URLSearchParams();
+        if (context.clientId) params.set('clientId', context.clientId);
+        if (context.projectId) params.set('projectId', context.projectId);
+        const url = '/api/technical/pagespeed/checks?' + params;
         const res = await fetch(url);
         const data = await res.json();
+        if (context !== pageSpeedContext) return;
         const checks = data.checks || [];
         if (!checks.length) {
             container.innerHTML = '<p class="text-muted">No PageSpeed checks saved yet.</p>';
@@ -85,10 +196,24 @@ async function loadPageSpeedHistory() {
                 <div class="pagespeed-history-scores">
                     <span title="Performance">P ${technicalEscHtml(String(check.performance_score ?? '—'))}</span>
                     <span title="SEO">SEO ${technicalEscHtml(String(check.seo_score ?? '—'))}</span>
+                    <button type="button" class="btn btn-sm btn-outline" data-pagespeed-check="${Number(check.id)}">View check</button>
                     <small>${technicalEscHtml(check.strategy || 'mobile')} · ${formatPageSpeedDate(check.created_at)}</small>
                 </div>
             </div>
         `).join('');
+        container.querySelectorAll('[data-pagespeed-check]').forEach(button => button.addEventListener('click', async () => {
+            try {
+                const response = await fetch(`/api/technical/pagespeed/checks/${button.dataset.pagespeedCheck}`);
+                const check = await response.json();
+                if (!response.ok || !check.success) throw new Error(check.error);
+                if (context !== pageSpeedContext) return;
+                renderPageSpeedResults(check.result, check.checkId, check.projectId === context.projectId ? check.projectId : null);
+                document.getElementById('pagespeed-results').style.display = 'block';
+                document.getElementById('pagespeed-results').scrollIntoView({ block: 'start' });
+            } catch (err) {
+                showToast(err.message || 'Could not load PageSpeed check', 'error');
+            }
+        }));
     } catch (err) {
         container.innerHTML = '<p class="text-muted">Could not load PageSpeed history.</p>';
     }
@@ -99,10 +224,12 @@ function formatPageSpeedDate(value) {
     return new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-async function runTechnicalAudit() {
+async function runTechnicalAudit(options = {}) {
     const url = document.getElementById('technical-site-input')?.value.trim() || '';
     const maxPages = Number(document.getElementById('technical-max-pages')?.value || 20);
     const checkSecurityHeaders = document.getElementById('technical-check-security-headers')?.checked || false;
+    const clientId = document.getElementById('technical-client-select')?.value || null;
+    const projectId = document.getElementById('technical-project-select')?.value || null;
 
     if (!url) {
         showToast('Enter a site URL to audit', 'error');
@@ -116,15 +243,23 @@ async function runTechnicalAudit() {
         const res = await fetch('/api/technical/audit', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url, maxPages, checkSecurityHeaders }),
+            body: JSON.stringify({
+                url, maxPages, checkSecurityHeaders,
+                ...(clientId && { clientId }),
+                ...(projectId && { projectId }),
+                ...(options.recheckOfAuditId && { recheckOfAuditId: options.recheckOfAuditId }),
+            }),
         });
         const data = await res.json();
-        if (!data.success) {
+        if (!res.ok || !data.success) {
             throw new Error(data.error || 'Technical audit failed');
         }
 
-        lastTechnicalResult = data.result;
-        renderTechnicalResults(data.result);
+        if ((document.getElementById('technical-client-select')?.value || null) !== clientId ||
+            (document.getElementById('technical-project-select')?.value || null) !== projectId) return;
+        lastTechnicalAuditId = data.auditId;
+        lastTechnicalResult = { ...data.result, auditId: data.auditId, clientId: data.clientId, projectId: data.projectId, comparison: data.comparison || null };
+        renderTechnicalResults(lastTechnicalResult);
         document.getElementById('technical-results').style.display = 'block';
         document.getElementById('technical-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
@@ -144,11 +279,33 @@ function setTechnicalLoading(on) {
 }
 
 function renderTechnicalResults(result) {
+    renderTechnicalComparison(result);
     renderTechnicalScore(result.overall, result.summary.pagesCrawled, result.issues.length);
     renderTechnicalSummary(result.summary, result.robotsTxt, result.sitemaps, result.crawlConfig || {});
     renderTechnicalCategories(result.categories || {});
     renderTechnicalIssues(result.issues || []);
     renderTechnicalPages(result.pages || []);
+}
+
+function renderTechnicalComparison(result) {
+    const container = document.getElementById('technical-audit-comparison');
+    if (!container) return;
+    const comparison = result?.comparison;
+    if (!comparison) {
+        container.innerHTML = '<span class="technical-comparison-note">No earlier audit is available for comparison yet.</span>';
+        return;
+    }
+    const counts = comparison.summary || {};
+    container.innerHTML = `
+        <div class="technical-comparison-results">
+            <span>Compared with audit #${technicalEscHtml(String(comparison.baselineAuditId || result.recheckOfAuditId || '—'))}</span>
+            <span class="technical-comparison-count is-not-detected">${counts.unverifiedCount == null ? 'Not detected now' : 'Verified clear'}: ${technicalEscHtml(String(counts.notDetectedCount || 0))}</span>
+            <span class="technical-comparison-count is-still-detected">Still detected: ${technicalEscHtml(String(counts.stillDetectedCount || 0))}</span>
+            <span class="technical-comparison-count is-new">New findings: ${technicalEscHtml(String(counts.newlyDetectedCount || 0))}</span>
+            ${counts.unverifiedCount == null ? '' : `<span class="technical-comparison-count">Unverified: ${technicalEscHtml(String(counts.unverifiedCount))}</span>`}
+        </div>
+        <span class="technical-comparison-note">${counts.unverifiedCount == null ? 'Historical comparison. Coverage was not verified.' : 'A finding clears only when the affected pages have evidence the check passed.'}</span>
+    `;
 }
 
 async function loadTechnicalHistory() {
@@ -193,6 +350,8 @@ async function loadPastAudit() {
         }
 
         lastTechnicalResult = data.result;
+        lastTechnicalAuditId = data.result.auditId || Number(auditId);
+        await selectTechnicalAuditContext(data.result.clientId, data.result.projectId);
         renderTechnicalResults(data.result);
         
         // Update input field to show loaded URL
@@ -365,6 +524,19 @@ function renderTechnicalIssues(issues) {
         return;
     }
 
+    const selectedProjectId = document.getElementById('technical-project-select')?.value || '';
+    const selectedClientId = document.getElementById('technical-client-select')?.value || '';
+    const projectSelected = Boolean(selectedProjectId);
+    const auditContextMatches = (!lastTechnicalResult?.projectId || lastTechnicalResult.projectId === selectedProjectId)
+        && (!lastTechnicalResult?.clientId || lastTechnicalResult.clientId === selectedClientId);
+    const canCreateTask = Boolean(lastTechnicalAuditId && projectSelected && auditContextMatches);
+    const taskDisabledTitle = !lastTechnicalAuditId
+        ? 'Save or load this audit before creating a task.'
+        : !projectSelected
+            ? 'Select a project above to create a task in the right workspace.'
+            : !auditContextMatches
+                ? 'This audit is assigned to a different client or project.'
+                : '';
     container.innerHTML = sorted.map((issue) => {
         const severityClass = issue.severity === 'critical' ? 'sev-critical' : issue.severity === 'important' ? 'sev-important' : 'sev-good';
         const severityLabel = issue.severity === 'critical' ? 'Critical' : issue.severity === 'important' ? 'Important' : 'Good to fix';
@@ -383,9 +555,46 @@ function renderTechnicalIssues(issues) {
                 ${issue.expected ? `<div class="technical-issue-meta"><strong>Expected:</strong> ${technicalEscHtml(issue.expected)}</div>` : ''}
                 ${issue.fix ? `<div class="technical-issue-fix"><strong>Fix:</strong> ${technicalEscHtml(issue.fix)}</div>` : ''}
                 ${affected.length ? `<div class="technical-affected-list">${affected.map((url) => `<span class="technical-url-pill">${technicalEscHtml(url)}</span>`).join('')}</div>` : ''}
+                <button type="button" class="technical-create-task" data-issue-index="${issues.indexOf(issue)}" ${!canCreateTask ? `disabled title="${technicalEscHtml(taskDisabledTitle)}"` : ''}>
+                    <i class="fas fa-list-check" aria-hidden="true"></i> Create task
+                </button>
             </div>
         `;
     }).join('');
+
+    container.querySelectorAll('.technical-create-task:not(:disabled)').forEach((button) => {
+        button.addEventListener('click', () => createTechnicalIssueTask(Number(button.dataset.issueIndex), button));
+    });
+}
+
+async function createTechnicalIssueTask(issueIndex, button) {
+    const projectId = document.getElementById('technical-project-select')?.value || '';
+    const clientId = document.getElementById('technical-client-select')?.value || '';
+    if (!lastTechnicalAuditId || !projectId) {
+        showToast('Choose a client and project before creating a task.', 'error');
+        return;
+    }
+
+    const originalText = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Adding task…';
+    try {
+        const response = await fetch(`/api/technical/audit/${encodeURIComponent(lastTechnicalAuditId)}/tasks`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ projectId, issueIndex }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || 'Could not create task');
+        lastTechnicalResult = { ...lastTechnicalResult, clientId: clientId || lastTechnicalResult?.clientId, projectId };
+        button.innerHTML = '<i class="fas fa-check" aria-hidden="true"></i> Task added';
+        button.title = data.created ? 'Task added to the selected project.' : 'This finding already has a task in the selected project.';
+        showToast(data.created ? 'Finding added to project tasks' : 'A task already exists for this finding', 'success');
+    } catch (err) {
+        button.disabled = false;
+        button.innerHTML = originalText;
+        showToast(err.message || 'Could not create task', 'error');
+    }
 }
 
 function renderTechnicalPages(pages) {
@@ -431,7 +640,7 @@ function renderTechnicalPages(pages) {
 
 async function runPageSpeedCheck() {
     const url = document.getElementById('pagespeed-url-input')?.value.trim() || '';
-    const clientId = document.getElementById('pagespeed-client-select')?.value || null;
+    const context = pageSpeedContext;
     if (!url) {
         showToast('Enter a site URL to test PageSpeed', 'error');
         return;
@@ -448,7 +657,8 @@ async function runPageSpeedCheck() {
             body: JSON.stringify({
                 url,
                 strategy: document.getElementById('pagespeed-strategy-input')?.value || 'mobile',
-                clientId,
+                clientId: context.clientId || undefined,
+                projectId: context.projectId || undefined,
             }),
         });
         const data = await res.json();
@@ -456,7 +666,8 @@ async function runPageSpeedCheck() {
             throw new Error(data.error || 'PageSpeed check failed');
         }
 
-        renderPageSpeedResults(data.result);
+        if (context.clientId !== pageSpeedContext.clientId || context.projectId !== pageSpeedContext.projectId) return;
+        renderPageSpeedResults(data.result, data.checkId, context.projectId);
         loadPageSpeedHistory();
         if (results) {
             results.style.display = 'block';
@@ -478,10 +689,12 @@ function setPageSpeedLoading(on) {
         : '<i class="fas fa-bolt"></i> Run PageSpeed';
 }
 
-function renderPageSpeedResults(result = {}) {
+function renderPageSpeedResults(result = {}, checkId = null, projectId = null) {
     const sourceLabel = document.getElementById('pagespeed-source-label');
     if (sourceLabel) {
-        sourceLabel.textContent = `${result.strategy || 'mobile'} lab data for ${result.finalUrl || result.url || 'site'}`;
+        sourceLabel.textContent = [`${result.strategy || 'mobile'} Lighthouse lab run`, result.finalUrl || result.url,
+            result.fetchedAt && formatPageSpeedDate(result.fetchedAt),
+            result.lighthouseVersion && `Lighthouse ${result.lighthouseVersion}`].filter(Boolean).join(' · ');
     }
 
     const scores = result.scores || {};
@@ -511,7 +724,7 @@ function renderPageSpeedResults(result = {}) {
             ].filter(item => crux.metrics[item.key]);
 
             cruxContainer.innerHTML = cruxItems.length ? `
-                <h4><i class="fas fa-users"></i> Field Data (Real Users${crux.recordPeriod ? ' — ' + technicalEscHtml(crux.recordPeriod) : ''})</h4>
+                <h4><i class="fas fa-users"></i> ${crux.scope === 'page' ? 'Page' : 'Origin'} field data · ${technicalEscHtml(crux.formFactor || 'device unspecified')}${crux.recordPeriod ? ' — ' + technicalEscHtml(crux.recordPeriod) : ''}</h4>
                 <div class="pagespeed-metric-grid">
                     ${cruxItems.map(item => {
                         const m = crux.metrics[item.key];
@@ -519,7 +732,7 @@ function renderPageSpeedResults(result = {}) {
                         return `
                             <div class="pagespeed-metric-card" style="border-top:3px solid ${color}">
                                 <div class="pagespeed-metric-name">${technicalEscHtml(item.label)} (p75)</div>
-                                <div class="pagespeed-metric-value">${technicalEscHtml(String(m.p75))}${item.unit ? ' ' + item.unit : ''}</div>
+                                <div class="pagespeed-metric-value">${technicalEscHtml(String(m.p75 ?? 'Unavailable'))}${item.unit ? ' ' + item.unit : ''}</div>
                                 <div class="pagespeed-metric-title" style="color:${color};font-weight:600">${ratingLabels[m.rating] || 'N/A'}</div>
                             </div>
                         `;
@@ -527,7 +740,12 @@ function renderPageSpeedResults(result = {}) {
                 </div>
             ` : '<p class="text-muted">No field data available for this origin.</p>';
         } else if (cruxContainer) {
-            cruxContainer.innerHTML = '<p class="text-muted">CrUX field data not available (site may have insufficient traffic).</p>';
+            const messages = {
+                not_configured: 'CrUX collection is unconfigured.',
+                failed: 'The CrUX request failed. Lab measurements are available separately.',
+                no_data: 'CrUX returned no field data for this page or origin on the selected device.',
+            };
+            cruxContainer.textContent = messages[result.cruxStatus] || 'CrUX field data unavailable.';
         }
     }
 
@@ -536,7 +754,6 @@ function renderPageSpeedResults(result = {}) {
     if (metricGrid) {
         const metricItems = [
             { key: 'lcp', label: 'LCP' },
-            { key: 'inp', label: 'INP' },
             { key: 'cls', label: 'CLS' },
             { key: 'fcp', label: 'FCP' },
             { key: 'speedIndex', label: 'Speed Index' },
@@ -564,22 +781,41 @@ function renderPageSpeedResults(result = {}) {
 
     const opportunities = document.getElementById('pagespeed-opportunities');
     if (opportunities) {
-        const items = result.opportunities || [];
-        opportunities.innerHTML = items.length
-            ? `<h4>Top opportunities</h4>${items.slice(0, 6).map(item => `
+        const findings = result.findings || [];
+        opportunities.innerHTML = findings.length
+            ? `<h4>Evidence-linked findings</h4>${findings.map((item, index) => `
                 <div class="pagespeed-opportunity">
-                    <div><strong>${technicalEscHtml(item.title)}</strong>${item.displayValue ? `<span>${technicalEscHtml(item.displayValue)}</span>` : ''}</div>
-                    <small>${item.savingsMs ? `${technicalEscHtml(String(item.savingsMs))} ms potential saving` : ''}</small>
+                    <div><strong>${technicalEscHtml(item.title)}</strong>
+                        <span>${technicalEscHtml(item.source)} · ${technicalEscHtml(item.scope)}
+                            · ${technicalEscHtml(item.value == null ? `${item.savingsMs} ms estimated savings` : `p75 ${item.value}${item.unit === 'ms' ? ' ms' : ''}`)}</span>
+                    </div>
+                    ${projectId && checkId ? `<button type="button" class="btn btn-outline" data-pagespeed-task="${index}">Create task</button>` : ''}
                 </div>
             `).join('')}`
             : '';
+        opportunities.querySelectorAll('[data-pagespeed-task]').forEach(button => button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+                const response = await fetch(`/api/technical/pagespeed/checks/${checkId}/tasks`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ findingKey: findings[Number(button.dataset.pagespeedTask)].key }),
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) throw new Error(data.error || 'Could not save task');
+                button.textContent = 'Task added';
+                if (window.workspaceContext.get().projectId === projectId) navigateTo('tasks');
+            } catch (err) {
+                button.disabled = false;
+                showToast(err.message, 'error');
+            }
+        }));
     }
 }
 
 function pageSpeedScoreCard(item) {
     const value = item.value ?? '—';
     const numeric = Number(item.value);
-    const tone = Number.isFinite(numeric) && numeric >= 90 ? 'green' : Number.isFinite(numeric) && numeric >= 50 ? 'orange' : 'red';
+    const tone = item.value == null ? 'neutral' : Number.isFinite(numeric) && numeric >= 90 ? 'green' : Number.isFinite(numeric) && numeric >= 50 ? 'orange' : 'red';
     return `
         <div class="pagespeed-score-card ${tone}">
             <div class="pagespeed-score-icon"><i class="fas ${item.icon}"></i></div>

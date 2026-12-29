@@ -138,3 +138,10 @@
 .sitemap-validation-banner.error { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
 .sitemap-validation-banner ul { margin: 6px 0 0 18px; padding: 0; }
 .sitemap-validation-banner li { margin: 2px 0; }
+
+
+.markup-validation { margin-block: 20px; padding: 20px; border: 1px solid var(--border, #e2e8f0); border-radius: 14px; }
+.markup-validation form { display: grid; justify-items: start; gap: 8px; }
+.markup-validation textarea { width: 100%; resize: vertical; font-family: monospace; }
+#markup-findings { overflow-wrap: anywhere; }
+#markup-findings li { margin-block: 8px; }

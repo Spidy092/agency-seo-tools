@@ -18,6 +18,8 @@ const CATEGORY_LABELS = {
 const SEV_ORDER = { critical: 0, important: 1, good: 2 };
 
 let lastResult = null;
+let onpageAuditId = null;
+let onpageProjectId = null;
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
@@ -27,9 +29,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     document.getElementById('onpage-input-mode')?.addEventListener('change', toggleInputMode);
 
-    if (document.getElementById('onpage-project-select')) {
-        initOnPageProjects();
-    }
 });
 
 function getScoreColor(score) {
@@ -46,6 +45,7 @@ async function initOnPageProjects() {
     if (!select) return;
 
     try {
+        await window.workspaceContext.ready();
         const res = await fetch('/api/projects');
         const data = await res.json();
         const projects = data.projects || [];
@@ -53,8 +53,18 @@ async function initOnPageProjects() {
         select.innerHTML = '<option value="">(Optional) Link to Project & Auto-Suggest URLs...</option>' + 
             projects.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.client_name)} · ${escapeHtml(p.name)}</option>`).join('');
             
-        select.addEventListener('change', async () => {
+        select.onchange = () => {
             const projectId = select.value;
+            if (projectId !== onpageProjectId) {
+                lastResult = null;
+                onpageAuditId = null;
+                onpageProjectId = projectId;
+                document.getElementById('onpage-results').style.display = 'none';
+            }
+            window.workspaceContext.set(projectId ? '' : window.workspaceContext.get().clientId, projectId);
+            window.onpageHistoryCache = {};
+            document.getElementById('onpage-history-container').style.display = 'none';
+            document.getElementById('onpage-suggested-urls').replaceChildren();
             if (!projectId) {
                 document.getElementById('onpage-suggested-urls').innerHTML = '';
                 document.getElementById('onpage-history-container').style.display = 'none';
@@ -66,7 +76,7 @@ async function initOnPageProjects() {
                 .then(r => r.json())
                 .then(d => {
                     const datalist = document.getElementById('onpage-suggested-urls');
-                    if (datalist && d.urls) {
+                    if (select.value === projectId && datalist && d.urls) {
                         datalist.innerHTML = d.urls.map(url => `<option value="${escapeHtml(url)}"></option>`).join('');
                     }
                 })
@@ -78,7 +88,7 @@ async function initOnPageProjects() {
                 .then(d => {
                     const container = document.getElementById('onpage-history-container');
                     const list = document.getElementById('onpage-history-list');
-                    if (!container || !list) return;
+                    if (select.value !== projectId || !container || !list) return;
                     
                     if (d.audits && d.audits.length > 0) {
                         d.audits.forEach(a => window.onpageHistoryCache[a.id] = a);
@@ -104,7 +114,7 @@ async function initOnPageProjects() {
                                     <i class="fas fa-clock"></i> ${new Date(a.created_at).toLocaleDateString()}
                                 </div>
                                 <div style="margin-top: auto; padding-top: 12px;">
-                                    <button class="btn btn-sm" style="width: 100%; justify-content: center; background: var(--bg); border: 1px solid var(--border); color: var(--text);" onclick="loadHistoricalAudit('${escapeHtml(a.id)}')">View Results</button>
+                                    <button class="btn btn-sm" style="width: 100%; justify-content: center; background: var(--bg); border: 1px solid var(--border); color: var(--text);" onclick="loadHistoricalAudit('${escapeHtml(a.id)}')" ${a.summary?.version === 1 ? '' : 'disabled'}>${a.summary?.version === 1 ? 'View results' : 'Legacy summary only'}</button>
                                 </div>
                             </div>
                         `).join('');
@@ -113,7 +123,9 @@ async function initOnPageProjects() {
                     }
                 })
                 .catch(console.error);
-        });
+        };
+        select.value = window.workspaceContext.get().projectId;
+        select.onchange();
     } catch (err) {
         console.error('Failed to init onpage projects', err);
     }
@@ -121,16 +133,9 @@ async function initOnPageProjects() {
 
 window.loadHistoricalAudit = function(id) {
     const audit = window.onpageHistoryCache[id];
-    if (!audit) return;
-    
-    const result = {
-        url: audit.url,
-        keyword: audit.keyword,
-        score: audit.overall_score,
-        summary: audit.summary || {},
-        issues: audit.issues || []
-    };
-    
+    if (audit?.summary?.version !== 1 || !audit.summary.result) return;
+    const result = audit.summary.result;
+    onpageAuditId = audit.id;
     lastResult = result;
     resetAiFixStates();
     renderResults(result);
@@ -168,6 +173,8 @@ async function runAnalysis() {
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Analysis failed');
 
+        if ((document.getElementById('onpage-project-select')?.value || '') !== projectId) return;
+        onpageAuditId = data.auditId;
         lastResult = data.result;
         resetAiFixStates();        // clear stale AI fix panels from previous analysis
         renderResults(data.result);
@@ -226,6 +233,10 @@ function setAnalyzeLoading(on) {
 
 // ── Render Results ────────────────────────────────────────────────────────────
 function renderResults(r) {
+    document.getElementById('onpage-result-source').textContent =
+        (r.isHtml ? 'Pasted HTML snapshot' : 'Fetched HTML page') +
+        (onpageAuditId ? ' · Saved audit #' + onpageAuditId : '');
+
     const criticals  = r.issues.filter(i => i.severity === 'critical').length;
     const importants = r.issues.filter(i => i.severity === 'important').length;
     const goods      = r.issues.filter(i => i.severity === 'good').length;
@@ -397,17 +408,36 @@ function renderIssuesList(issues, r) {
             <div class="onpage-issue-header">
                 <span class="onpage-sev ${sevClass}">${sevLabel}</span>
                 <span class="onpage-issue-cat">${cat.label}</span>
-                <div class="onpage-issue-title">${issue.name}</div>
+                <div class="onpage-issue-title">${escHtml(issue.name)}</div>
+                ${onpageAuditId ? `<button type="button" class="btn btn-sm btn-outline" data-onpage-task="${issues.indexOf(issue)}">Create task</button>` : ''}
                 <button class="onpage-ai-btn" onclick="getAiFix(${idx})" title="Get AI fix">
                     <i class="fas fa-magic"></i> AI Fix
                 </button>
             </div>
-            <div class="onpage-issue-desc">${issue.desc}</div>
+            <div class="onpage-issue-desc">${escHtml(issue.desc)}</div>
             ${issue.current ? `<div class="onpage-issue-current"><span class="onpage-label">Current:</span> <code>${escHtml(String(issue.current).slice(0, 200))}</code></div>` : ''}
             ${issue.expected ? `<div class="onpage-issue-expected"><span class="onpage-label">Expected:</span> <span>${escHtml(issue.expected)}</span></div>` : ''}
             <div class="onpage-fix-area" id="fix-area-${idx}" style="display:none"></div>
         </div>`;
     }).join('');
+    container.querySelectorAll('[data-onpage-task]').forEach(button => button.addEventListener('click', async () => {
+        const auditId = onpageAuditId;
+        const projectId = onpageProjectId;
+        button.disabled = true;
+        try {
+            const response = await fetch(`/api/onpage/audits/${auditId}/tasks`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ issueIndex: Number(button.dataset.onpageTask) }),
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || 'Could not save task');
+            button.textContent = 'Task added';
+            if (window.workspaceContext.get().projectId === projectId) navigateTo('tasks');
+        } catch (err) {
+            button.disabled = false;
+            showToast(err.message, 'error');
+        }
+    }));
 }
 
 function renderPageSnapshot(r) {
@@ -437,13 +467,13 @@ function renderPageSnapshot(r) {
     // Title character counter
     const titleOk = titleLen >= 30 && titleLen <= 60;
     setHtml('serp-title-chars',
-        `<span style="color:${titleOk ? '#10b981' : '#ef4444'};font-size:0.72rem;font-weight:600">${titleLen}/60 chars${titleLen > 60 ? ' — too long' : titleLen < 30 ? ' — too short' : ' ✓'}</span>`
+        `<span style="color:${titleOk ? '#10b981' : '#ef4444'};font-size:0.72rem;font-weight:600">${titleLen}/60 chars${titleLen > 60 ? ' · review preview' : titleLen < 30 ? ' · review preview' : ' ✓'}</span>`
     );
     // Description character counter
     const descOk = descLen >= 70 && descLen <= 160;
     setHtml('serp-desc-chars',
         descLen > 0
-            ? `<span style="color:${descOk ? '#10b981' : '#ef4444'};font-size:0.72rem;font-weight:600">${descLen}/160 chars${descLen > 160 ? ' — will be cut off' : descLen < 70 ? ' — too short' : ' ✓'}</span>`
+            ? `<span style="color:${descOk ? '#10b981' : '#ef4444'};font-size:0.72rem;font-weight:600">${descLen}/160 chars${descLen > 160 ? ' · review preview' : descLen < 70 ? ' · review preview' : ' ✓'}</span>`
             : ''
     );
 
@@ -469,7 +499,7 @@ function renderPageSnapshot(r) {
         ['Schema',        r.schema.types.length ? r.schema.types.join(', ') : 'None', r.schema.count === 0],
         ['Images',        `${r.images.total} total, ${r.images.noAlt} missing alt`, r.images.noAlt > 0],
         ['Internal links',String(r.links.internal), r.links.internal < 3],
-        ['HTTPS',         r.technical.isHttps ? 'Yes' : 'No', !r.technical.isHttps],
+        ['HTTPS',         r.technical.isHttps == null ? 'Unavailable' : r.technical.isHttps ? 'Yes' : 'No', !r.technical.isHttps],
         ['Canonical',     r.technical.hasCanonical ? 'Present' : 'Missing', !r.technical.hasCanonical],
         ['Viewport',      r.technical.hasViewport ? 'Present' : 'Missing', !r.technical.hasViewport],
         ['OG Tags',       r.technical.hasOg ? 'Present' : 'Missing', !r.technical.hasOg],
@@ -532,7 +562,7 @@ function filterByCategory(cat) {
                                <strong>Keyword Density:</strong> ${r.content.kwDensity}%<br>
                                <strong>Readability:</strong> ${r.content.flesch}`;
             } else if (cat === 'technical') {
-                successHtml = `<strong>HTTPS:</strong> ${r.technical.isHttps ? 'Yes' : 'No'}<br>
+                successHtml = `<strong>HTTPS:</strong> ${r.technical.isHttps == null ? 'Unavailable' : r.technical.isHttps ? 'Yes' : 'No'}<br>
                                <strong>Canonical:</strong> ${r.technical.hasCanonical ? 'Present' : 'Missing'}<br>
                                <strong>Viewport:</strong> ${r.technical.hasViewport ? 'Present' : 'Missing'}<br>
                                <strong>Language:</strong> ${r.technical.hasLang ? 'Present' : 'Missing'}`;

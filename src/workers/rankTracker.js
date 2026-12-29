@@ -59,8 +59,8 @@ function alertTypeForChange(changeDirection) {
 function alertMessage({ keyword, previousPosition, newPosition, changeDirection }) {
     if (changeDirection === 'down') return `Rank dropped for "${keyword}": #${previousPosition} -> #${newPosition}`;
     if (changeDirection === 'up') return `Rank improved for "${keyword}": #${previousPosition} -> #${newPosition}`;
-    if (changeDirection === 'new') return `Now ranking for "${keyword}": position #${newPosition}`;
-    if (changeDirection === 'lost') return `Lost ranking for "${keyword}" (was #${previousPosition})`;
+    if (changeDirection === 'new') return `Observed ranking for "${keyword}": position #${newPosition}`;
+    if (changeDirection === 'lost') return `No match in checked results for "${keyword}" (was #${previousPosition})`;
     return `Rank changed for "${keyword}"`;
 }
 
@@ -109,24 +109,37 @@ async function getProjectKeywords(db, projectId, { limit = PAGE_SIZE, offset = 0
     return result.rows;
 }
 
+let _rankCheckRunning = false;
+let _cronTask = null;
+let _initialTimeout = null;
+
 async function checkAllRankings(db) {
-    log.info('starting project-scoped rank check');
-    const projects = await getProjectsToTrack(db);
-    if (!projects.length) {
-        log.info('no active projects with linked keywords to track');
-        return { checkedProjects: 0, succeeded: 0, failed: 0 };
+    if (_rankCheckRunning) {
+        log.warn('rank check already in progress, skipping overlapping run');
+        return { checkedProjects: 0, succeeded: 0, failed: 0, skipped: true };
     }
+    _rankCheckRunning = true;
+    try {
+        log.info('starting project-scoped rank check');
+        const projects = await getProjectsToTrack(db);
+        if (!projects.length) {
+            log.info('no active projects with linked keywords to track');
+            return { checkedProjects: 0, succeeded: 0, failed: 0 };
+        }
 
-    let totalSucceeded = 0;
-    let totalFailed = 0;
-    for (const project of projects) {
-        const result = await checkProjectRankings(db, project.project_id, { project });
-        totalSucceeded += result.succeeded;
-        totalFailed += result.failed;
+        let totalSucceeded = 0;
+        let totalFailed = 0;
+        for (const project of projects) {
+            const result = await checkProjectRankings(db, project.project_id, { project });
+            totalSucceeded += result.succeeded;
+            totalFailed += result.failed;
+        }
+
+        log.info({ projects: projects.length, succeeded: totalSucceeded, failed: totalFailed }, 'rank check complete');
+        return { checkedProjects: projects.length, succeeded: totalSucceeded, failed: totalFailed };
+    } finally {
+        _rankCheckRunning = false;
     }
-
-    log.info({ projects: projects.length, succeeded: totalSucceeded, failed: totalFailed }, 'rank check complete');
-    return { checkedProjects: projects.length, succeeded: totalSucceeded, failed: totalFailed };
 }
 
 async function checkProjectRankings(db, projectId, { agencyId = null, project: providedProject = null } = {}) {
@@ -154,6 +167,20 @@ async function checkProjectRankings(db, projectId, { agencyId = null, project: p
                 } catch (err) {
                     failed++;
                     results.push({ keyword: keyword.keyword, error: err.message });
+                    // Failed collections are logged as evidence (outcome failed)
+                    // so gaps never mistake them for valid no-matches. Best effort.
+                    try {
+                        const failLocation = keyword.location || project.target_location || 'India';
+                        await db.query(
+                            `INSERT INTO rank_check_observations
+                                (agency_id, client_id, project_id, keyword_id, domain, location, outcome, rank_position, error_message)
+                             VALUES ($1,$2,$3,$4,$5,$6,'failed',0,$7)`,
+                            [project.agency_id || null, project.client_id, project.project_id, keyword.id,
+                             normalizeDomain(project.domain), failLocation, String(err.message || err).slice(0, 500)]
+                        );
+                    } catch (obsErr) {
+                        log.debug({ err: obsErr.message, projectId: project.project_id }, 'failed-observation log unavailable');
+                    }
                     log.error({ projectId: project.project_id, keyword: keyword.keyword, err: err.message }, 'project rank check failed');
                 }
                 await new Promise(r => setTimeout(r, config.rankTracking.rateLimitDelay || 1000));
@@ -170,8 +197,35 @@ async function checkProjectRankings(db, projectId, { agencyId = null, project: p
     return { success: true, projectId: project.project_id, clientId: project.client_id, agencyId: project.agency_id, domain: project.domain, succeeded, failed, results };
 }
 
+function comparableRankObservation(previous, context) {
+    return Boolean(previous && ['location', 'language', 'engine', 'provider'].every(key =>
+        previous[key] && context[key] && previous[key] === context[key]) &&
+        (previous.device || null) === (context.device || null));
+}
+
 async function checkProjectKeywordRanking(db, project, keyword) {
-    const serpResults = await keywordService.getSERPResults(keyword.keyword, keyword.location || project.target_location || 'India', 50);
+    const location = keyword.location || project.target_location || 'India';
+    const serpResults = await keywordService.getSERPResults(keyword.keyword, location, 50);
+    // Observation context comes from the executed provider request (never
+    // invented). device is unconstrained by every current tier, so it stays
+    // unknown; language falls back to the location-derived default the
+    // provider call itself used.
+    const execCtx = serpResults.searchContext || {};
+    if (serpResults.searchContext && !execCtx.provider) throw new Error('No search provider returned results');
+    const resultPositions = new Set(serpResults.map(row => Number(row.position)));
+    let coveredDepth = 0;
+    while (coveredDepth < (execCtx.depth ?? 0) && resultPositions.has(coveredDepth + 1)) coveredDepth++;
+
+    const context = {
+        location,
+        language: execCtx.language || (keywordService.getLocationConfig
+            ? keywordService.getLocationConfig(location).hl || 'en'
+            : 'en'),
+        device: execCtx.device || null,
+        engine: execCtx.engine || 'google',
+        depth: execCtx.depth ?? null,
+        provider: execCtx.provider || null,
+    };
     const targetDomain = normalizeDomain(project.domain);
     const result = serpResults.find(r => {
         const resultDomain = normalizeDomain(r.domain || r.url || '');
@@ -191,6 +245,23 @@ async function checkProjectKeywordRanking(db, project, keyword) {
     else if (newPosition > 0 && previousPosition > 0 && newPosition < previousPosition) changeDirection = 'up';
     else if (newPosition > 0 && previousPosition > 0 && newPosition > previousPosition) changeDirection = 'down';
 
+    let previousObservation;
+    if (previousPosition > 0 && changeDirection !== 'same') {
+        const { rows } = await db.query(
+            `SELECT location, language, device, engine, provider, checked_at
+             FROM rank_check_observations
+             WHERE project_id = $1 AND keyword_id = $2 AND domain = $3 AND outcome = 'observed'
+               AND rank_position = $4
+             ORDER BY checked_at DESC LIMIT 1`,
+            [project.project_id, keyword.id, targetDomain, previousPosition]
+        ).catch(() => ({ rows: [] }));
+        previousObservation = rows[0];
+        if (!comparableRankObservation(previousObservation, context) ||
+            (changeDirection === 'lost' && coveredDepth < previousPosition)) {
+            changeDirection = 'unverified';
+        }
+    }
+
     if (newPosition > 0) {
         await db.query(
             `INSERT INTO domain_rankings (agency_id, client_id, project_id, domain, keyword_id, rank_position, url, checked_at)
@@ -204,7 +275,7 @@ async function checkProjectKeywordRanking(db, project, keyword) {
                 checked_at = NOW()`,
             [project.agency_id || null, project.client_id, project.project_id, targetDomain, keyword.id, newPosition, result?.url || '']
         );
-    } else {
+    } else if (changeDirection !== 'unverified') {
         await db.query('DELETE FROM domain_rankings WHERE project_id = $1 AND keyword_id = $2', [project.project_id, keyword.id]);
     }
 
@@ -213,6 +284,24 @@ async function checkProjectKeywordRanking(db, project, keyword) {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())`,
         [project.agency_id || null, project.client_id, project.project_id, targetDomain, keyword.id, newPosition, previousPosition, changeDirection]
     );
+
+    // Evidence log: every collection writes its context + outcome, including
+    // valid no-matches. Best effort — observation writes must never break
+    // tracking (e.g. databases predating the migration).
+    try {
+        await db.query(
+            `INSERT INTO rank_check_observations
+                (agency_id, client_id, project_id, keyword_id, domain, location, language,
+                 device, engine, depth, provider, outcome, rank_position, url)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+            [project.agency_id || null, project.client_id, project.project_id, keyword.id,
+             targetDomain, context.location, context.language, context.device, context.engine,
+             newPosition > 0 ? context.depth : coveredDepth, context.provider, newPosition > 0 ? 'observed' : 'no_match',
+             newPosition, result?.url || null]
+        );
+    } catch (obsErr) {
+        log.debug({ err: obsErr.message, projectId: project.project_id }, 'rank observation log unavailable');
+    }
 
     if (shouldAlert(changeDirection, previousPosition, newPosition)) {
         await createAlert(db, {
@@ -226,7 +315,7 @@ async function checkProjectKeywordRanking(db, project, keyword) {
             message: alertMessage({ keyword: keyword.keyword, previousPosition, newPosition, changeDirection }),
             oldValue: String(previousPosition),
             newValue: String(newPosition),
-            metadata: { keyword: keyword.keyword, url: result?.url || null, previousRank: previousPosition, newRank: newPosition, movement: changeDirection },
+            metadata: { keyword: keyword.keyword, url: result?.url || null, previousRank: previousPosition, newRank: newPosition, movement: changeDirection, searchContext: { ...context, coveredDepth }, previousCheckedAt: previousObservation?.checked_at || null },
         });
     }
 
@@ -269,14 +358,26 @@ function startRankTracker(db) {
     const { checkInterval } = config.rankTracking;
     const intervalHours = checkInterval / 3600;
     log.info({ intervalHours }, 'starting rank tracker');
-    setTimeout(() => checkAllRankings(db).catch(err => log.error({ err: err.message }, 'initial rank check failed')), 60000);
+    _initialTimeout = setTimeout(() => checkAllRankings(db).catch(err => log.error({ err: err.message }, 'initial rank check failed')), 60000);
     const cronExpression = getCronExpression(checkInterval);
     const timezone = process.env.TZ || process.env.RANK_CHECK_TIMEZONE || undefined;
-    cron.schedule(cronExpression, () => {
+    _cronTask = cron.schedule(cronExpression, () => {
         log.info('scheduled rank check starting');
         checkAllRankings(db).catch(err => log.error({ err: err.message }, 'scheduled rank check failed'));
     }, timezone ? { timezone } : {});
     log.info(`rank tracker started (every ${formatInterval(checkInterval)}, cron: ${cronExpression}${timezone ? `, tz: ${timezone}` : ''})`);
+}
+
+function stopRankTracker() {
+    if (_initialTimeout) {
+        clearTimeout(_initialTimeout);
+        _initialTimeout = null;
+    }
+    if (_cronTask) {
+        if (typeof _cronTask.stop === 'function') _cronTask.stop();
+        _cronTask = null;
+    }
+    log.info('rank tracker stopped');
 }
 
 function getCronExpression(intervalSeconds) {
@@ -306,4 +407,4 @@ async function manualRankCheck(db, domain, options = {}) {
     return results;
 }
 
-module.exports = { startRankTracker, checkAllRankings, checkProjectRankings, checkProjectKeywordRanking, getProjectsToTrack, manualRankCheck, createAlert };
+module.exports = { startRankTracker, stopRankTracker, checkAllRankings, checkProjectRankings, checkProjectKeywordRanking, getProjectsToTrack, manualRankCheck, createAlert };

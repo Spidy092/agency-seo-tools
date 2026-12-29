@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const { registerPasswordRecovery } = require('../services/passwordRecovery');
 const { createLogger } = require('../utils/logger');
 
 const log = createLogger('routes:auth');
@@ -37,33 +38,42 @@ async function createPersonalAgency(db, userId, email) {
  * Accept an invite token: add user to the inviter's agency.
  */
 async function acceptInvite(db, userId, token) {
-    const inviteRes = await db.query(
-        `SELECT * FROM agency_invites
-         WHERE token = $1 AND accepted = FALSE AND expires_at > NOW()`,
-        [token]
-    );
+    const client = await db.getClient();
+    try {
+        await client.query('BEGIN');
+        const inviteRes = await client.query(
+            `UPDATE agency_invites
+             SET accepted = TRUE
+             WHERE token = $1 AND accepted = FALSE AND expires_at > NOW()
+             RETURNING *`,
+            [token]
+        );
 
-    if (!inviteRes.rows.length) return null;
+        if (!inviteRes.rows.length) {
+            await client.query('ROLLBACK');
+            return null;
+        }
 
-    const invite = inviteRes.rows[0];
-
-    await db.query(
-        `INSERT INTO agency_members (agency_id, user_id, role, invited_by)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (agency_id, user_id) DO NOTHING`,
-        [invite.agency_id, userId, invite.role, invite.invited_by]
-    );
-
-    await db.query(
-        `UPDATE agency_invites SET accepted = TRUE WHERE id = $1`,
-        [invite.id]
-    );
-
-    return invite.agency_id;
+        const invite = inviteRes.rows[0];
+        await client.query(
+            `INSERT INTO agency_members (agency_id, user_id, role, invited_by)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (agency_id, user_id) DO NOTHING`,
+            [invite.agency_id, userId, invite.role, invite.invited_by]
+        );
+        await client.query('COMMIT');
+        return invite.agency_id;
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally {
+        client.release();
+    }
 }
 
 module.exports = async function (fastify, options) {
     const { db } = options;
+    registerPasswordRecovery(fastify, db);
 
     // ----- GET /login -----
     fastify.get('/login', async (request, reply) => {
@@ -119,14 +129,20 @@ module.exports = async function (fastify, options) {
 
     // ----- POST /login -----
     fastify.post('/login', async (request, reply) => {
-        const { email, password } = request.body;
+        const { email, password } = request.body || {};
+        if (!email || !password) {
+            request.session.set('error', 'Email and password are required');
+            return reply.redirect('/login');
+        }
 
         try {
-            const result = await db.query('SELECT * FROM users WHERE email = $1', [email]);
+            const normalizedEmail = String(email).trim().toLowerCase();
+            const result = await db.query('SELECT * FROM users WHERE email = $1', [normalizedEmail]);
             const user = result.rows[0];
 
             if (user && await bcrypt.compare(password, user.password_hash)) {
                 request.session.set('userId', user.id);
+                request.session.set('sessionVersion', user.session_version ?? 0);
                 request.session.set('error', null);
                 return reply.redirect('/');
             }
@@ -189,6 +205,7 @@ module.exports = async function (fastify, options) {
                 const agencyId = await acceptInvite(db, userId, invite);
                 if (agencyId) {
                     log.info({ userId, agencyId }, 'user joined agency via invite');
+                    request.session.set('sessionVersion', 0);
                     request.session.set('userId', userId);
                     request.session.set('error', null);
                     return reply.redirect('/');
@@ -200,6 +217,7 @@ module.exports = async function (fastify, options) {
             log.info({ userId, agencyId }, 'personal agency created for new user');
 
             // Auto-login and redirect to onboarding wizard
+            request.session.set('sessionVersion', 0);
             request.session.set('userId', userId);
             request.session.set('error', null);
             return reply.redirect('/onboarding');
@@ -210,9 +228,12 @@ module.exports = async function (fastify, options) {
         }
     });
 
-    // ----- GET /logout -----
-    fastify.get('/logout', async (request, reply) => {
+    // ----- GET & POST /logout -----
+    const handleLogout = async (request, reply) => {
         request.session.delete();
+        request._agencyContext = null;
         return reply.redirect('/login');
-    });
+    };
+    fastify.get('/logout', handleLogout);
+    fastify.post('/logout', handleLogout);
 };

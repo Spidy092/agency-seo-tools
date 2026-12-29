@@ -129,7 +129,7 @@
             const cls = !v.ok ? 'error' : (v.warnings && v.warnings.length ? 'warn' : 'ok');
             const head = !v.ok ? `❌ ${v.errors.length} error${v.errors.length !== 1 ? 's' : ''}` :
                 v.warnings && v.warnings.length ? `⚠️ ${v.warnings.length} warning${v.warnings.length !== 1 ? 's' : ''}` :
-                '✅ Sitemap passes Google spec checks';
+                '✅ Passed local sitemap checks';
             const list = [...(v.errors || []), ...(v.warnings || []), ...(v.notes || [])]
                 .slice(0, 20)
                 .map(item => `<li>${escHtml(item.message || item.code || '')}</li>`).join('');

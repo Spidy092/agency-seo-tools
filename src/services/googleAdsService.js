@@ -135,32 +135,55 @@ async function getKeywordIdeas(keywords, location = 'India') {
                 const text    = item.text || '';
                 const metrics = item.keyword_idea_metrics || {};
 
-                const volume           = parseInt(metrics.avg_monthly_searches ?? 0);
-                const competitionIndex = parseInt(metrics.competition_index   ?? 0);
-                const competition      = competitionIndex >= 70 ? 'high'
-                                       : competitionIndex >= 40 ? 'medium'
-                                       : 'low';
+                // Preserve null when Google Ads omits a metric: null = not provided,
+                // 0 = genuine zero reported by Google Ads. Do not coerce missing to zero.
+                const rawVolume = metrics.avg_monthly_searches;
+                const volume = rawVolume === undefined || rawVolume === null || rawVolume === ''
+                    ? null
+                    : parseInt(rawVolume, 10);
+                const rawCompetitionIndex = metrics.competition_index;
+                const competitionIndex = rawCompetitionIndex === undefined || rawCompetitionIndex === null || rawCompetitionIndex === ''
+                    ? null
+                    : parseInt(rawCompetitionIndex, 10);
+                // Google Ads advertiser competition (auction pressure), NOT organic SEO difficulty.
+                const competition = competitionIndex === null ? null
+                    : competitionIndex >= 70 ? 'high'
+                    : competitionIndex >= 40 ? 'medium'
+                    : 'low';
 
-                const lowCpc  = parseInt(metrics.low_top_of_page_bid_micros  ?? 0) / 1_000_000;
-                const highCpc = parseInt(metrics.high_top_of_page_bid_micros ?? 0) / 1_000_000;
-                const avgCpc  = ((lowCpc + highCpc) / 2);
+                const rawLow = metrics.low_top_of_page_bid_micros;
+                const rawHigh = metrics.high_top_of_page_bid_micros;
+                const lowBid = rawLow === undefined || rawLow === null ? null : parseInt(rawLow, 10) / 1_000_000;
+                const highBid = rawHigh === undefined || rawHigh === null ? null : parseInt(rawHigh, 10) / 1_000_000;
+                // Google Ads only exposes a top-of-page bid RANGE. There is no
+                // actual average CPC in this payload, so do not label the midpoint as CPC.
+                const cpcBidRange = (lowBid === null && highBid === null) ? null : {
+                    low: lowBid === null ? null : parseFloat(lowBid.toFixed(2)),
+                    high: highBid === null ? null : parseFloat(highBid.toFixed(2)),
+                };
+                const cpcBidMidpoint = (lowBid !== null && highBid !== null)
+                    ? parseFloat(((lowBid + highBid) / 2).toFixed(2))
+                    : null;
 
                 const monthlyTrend = (metrics.monthly_search_volumes || []).map(m => ({
                     month:   m.month,
                     year:    m.year,
-                    searches: parseInt(m.monthly_searches ?? 0),
+                    searches: m.monthly_searches === undefined || m.monthly_searches === null
+                        ? null
+                        : parseInt(m.monthly_searches, 10),
                 }));
 
                 return {
                     keyword:          text,
                     volume,
+                    // Advertiser competition from Google Ads; keep separate from organic difficulty.
+                    adsCompetition: competition,
                     competition,
                     competitionIndex,
-                    cpc:      parseFloat(avgCpc.toFixed(2)),
-                    cpcRange: {
-                        low:  parseFloat(lowCpc.toFixed(2)),
-                        high: parseFloat(highCpc.toFixed(2)),
-                    },
+                    // Actual average CPC is unavailable from Keyword Planner ideas.
+                    cpc:      null,
+                    cpcBidMidpoint,
+                    cpcRange: cpcBidRange,
                     monthlyTrend,
                     source: 'google_ads_keyword_planner',
                     isReal: true,

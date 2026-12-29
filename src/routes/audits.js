@@ -223,8 +223,6 @@ module.exports = async function (fastify, options) {
     // ─── Global audit settings (admin only) ─────────────────────────
 
     fastify.get('/api/admin/audit-settings', async (request, reply) => {
-        const ctx = await getAgencyContext(request, db);
-        if (!ctx) return reply.code(401).send({ error: 'Unauthorized' });
         const role = await requireRole(request, reply, db, ['owner', 'manager']);
         if (!role) return;
         const settings = await auditSettings.getGlobalSettings(db, { bypassCache: true });
@@ -232,8 +230,6 @@ module.exports = async function (fastify, options) {
     });
 
     fastify.put('/api/admin/audit-settings', async (request, reply) => {
-        const ctx = await getAgencyContext(request, db);
-        if (!ctx) return reply.code(401).send({ error: 'Unauthorized' });
         const role = await requireRole(request, reply, db, ['owner', 'manager']);
         if (!role) return;
         const body = request.body || {};

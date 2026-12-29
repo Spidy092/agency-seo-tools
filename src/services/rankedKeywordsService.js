@@ -431,30 +431,43 @@ async function lookupByRankTracker(db, { projectId, targetUrl }) {
     if (!host) return { source: 'rank_tracker', keywords: [] };
 
     try {
-        // First try the project's own domain_rankings (preferred — fresh)
+        // The project's own domain_rankings (preferred — fresh). Domain
+        // matching uses exact hostname logic in JS (isSameSite): SQL
+        // substring matching would wrongly match notexample.com or
+        // example.com.evil.test. Subdomains of the target are included,
+        // mirroring how the rank tracker matches SERP results.
         const { rows: projectRows } = await db.query(
-            `SELECT DISTINCT ON (dr.keyword_id)
-                    dr.keyword_id, dr.rank_position, dr.url, dr.checked_at,
+            `SELECT dr.keyword_id, dr.rank_position, dr.url, dr.checked_at, dr.domain,
                     k.keyword, k.location, k.search_volume, k.difficulty
              FROM domain_rankings dr
              JOIN keywords k ON k.id = dr.keyword_id
              WHERE dr.project_id = $1
-               AND (dr.domain = $2 OR dr.domain LIKE '%' || $2)
                AND dr.rank_position > 0
-             ORDER BY dr.keyword_id, dr.checked_at DESC`,
-            [projectId, host],
+             ORDER BY dr.checked_at DESC`,
+            [projectId],
         );
 
-        if (projectRows.length) {
+        const seenKeyword = new Set();
+        const matched = [];
+        for (const r of projectRows) {
+            const rowHost = String(r.domain || '').trim().toLowerCase().replace(/^www\./, '');
+            if (rowHost !== host && !rowHost.endsWith(`.${host}`)) continue;
+            if (seenKeyword.has(r.keyword_id)) continue;
+            seenKeyword.add(r.keyword_id);
+            matched.push(r);
+            if (matched.length >= 200) break;
+        }
+
+        if (matched.length) {
             return {
                 source: 'rank_tracker',
-                keywords: projectRows
+                keywords: matched
                     .map((r) => ({
                         keyword: r.keyword,
                         position: r.rank_position ? Number(r.rank_position) : null,
                         url: r.url || null,
-                        searchVolume: r.search_volume || 0,
-                        difficulty: r.difficulty || 0,
+                        searchVolume: r.search_volume ?? null,
+                        difficulty: r.difficulty ?? null,
                     }))
                     .sort((a, b) => (a.position || 999) - (b.position || 999))
                     .slice(0, 200),
@@ -481,8 +494,8 @@ async function lookupByRankTracker(db, { projectId, targetUrl }) {
                     keyword: r.keyword,
                     position: r.rank_position ? Number(r.rank_position) : null,
                     url: r.url || null,
-                    searchVolume: r.search_volume || 0,
-                    difficulty: r.difficulty || 0,
+                    searchVolume: r.search_volume ?? null,
+                    difficulty: r.difficulty ?? null,
                 }))
                 .sort((a, b) => (a.position || 999) - (b.position || 999)),
         };

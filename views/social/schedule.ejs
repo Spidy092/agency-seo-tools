@@ -64,21 +64,29 @@
                 }
               %>
               <span class="inline-flex px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider <%= statusColors[post.status] || 'bg-gray-100' %>">
-                <%= post.status %>
+                <%= post.status.replaceAll('_', ' ') %>
               </span>
+              <% for (const result of post.results || []) { %>
+                <div class="text-xs"><%= result.platform %> · <%= result.platform_post_id || result.error_message || result.status %></div>
+              <% } %>
+              <% if (post.status === 'needs_review') { %><p class="text-xs">Check the platform before posting again.</p><% } %>
             </td>
             <td class="px-6 py-4 text-right">
               <div class="flex items-center justify-end space-x-2">
+                <% if (['draft', 'pending'].includes(post.status)) { %>
                 <form action="/social/posts/<%= post.id %>/publish-now" method="POST">
                     <button type="submit" class="p-2 text-slate-400 hover:text-slate-900 transition" title="Publish Now">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 5l7 7-7 7M5 5l7 7-7 7"></path></svg>
                     </button>
                 </form>
+                <% } %>
+                <% if (post.status !== 'publishing') { %>
                 <form action="/social/posts/<%= post.id %>/delete" method="POST" onsubmit="return confirm('Really delete this post?')">
                     <button type="submit" class="p-2 text-slate-400 hover:text-red-600 transition" title="Delete">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                     </button>
                 </form>
+                <% } %>
               </div>
             </td>
           </tr>

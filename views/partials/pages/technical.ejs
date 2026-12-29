@@ -6,6 +6,21 @@
                             <span class="header-hint">Crawl your site · Find crawl/index issues · Flag sitemap and architecture gaps</span>
                         </div>
                         <div class="card-body">
+                            <div class="technical-project-context">
+                                <div class="form-group">
+                                    <label for="technical-client-select">Client</label>
+                                    <select id="technical-client-select">
+                                        <option value="">No client selected</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label for="technical-project-select">Project</label>
+                                    <select id="technical-project-select" disabled>
+                                        <option value="">Choose a client first</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <p class="technical-context-help">Choose a project to save this audit with the right client and turn findings into tasks. Older unassigned audits can be assigned here.</p>
                             <div class="technical-input-row">
                                 <label for="technical-site-input" class="sr-only">Site URL</label>
                                 <input type="text" id="technical-site-input" name="site" autocomplete="url" inputmode="url" spellcheck="false" placeholder="https://example.com…">
@@ -40,6 +55,16 @@
 
 
                     <div id="technical-results" style="display:none">
+                        <div class="technical-recheck-panel" role="region" aria-label="Audit recheck">
+                            <div>
+                                <strong>Check whether completed work changed the site</strong>
+                                <p>A task marked complete records reported work. A new crawl shows whether the finding is still detected.</p>
+                                <div id="technical-audit-comparison" aria-live="polite"></div>
+                            </div>
+                            <button type="button" class="btn btn-secondary" id="technical-recheck-btn">
+                                <i class="fas fa-rotate" aria-hidden="true"></i> Recheck this audit
+                            </button>
+                        </div>
                         <div class="technical-top-grid">
                             <div class="card">
                                 <div class="card-header"><h2>Audit Score</h2></div>

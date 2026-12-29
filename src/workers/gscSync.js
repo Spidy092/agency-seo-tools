@@ -19,6 +19,7 @@ const DEFAULT_DAYS = Number(process.env.GSC_SYNC_DAYS) || 30;
 
 async function recordGscSyncRun(db, {
     userId = null,
+    agencyId = null,
     clientId,
     siteUrl,
     status,
@@ -30,9 +31,9 @@ async function recordGscSyncRun(db, {
 }) {
     await db.query(
         `INSERT INTO gsc_sync_runs
-         (user_id, client_id, site_url, sync_type, status, rows_synced, date_start, date_end, error_message, started_at, finished_at)
-         VALUES ($1,$2,$3,'daily',$4,$5,$6,$7,$8,$9,NOW())`,
-        [userId, clientId, siteUrl, status, rowsSynced, dateStart, dateEnd, errorMessage, startedAt]
+         (user_id, agency_id, client_id, site_url, sync_type, status, rows_synced, date_start, date_end, error_message, started_at, finished_at)
+         VALUES ($1,$2,$3,$4,'daily',$5,$6,$7,$8,$9,$10,NOW())`,
+        [userId, agencyId, clientId, siteUrl, status, rowsSynced, dateStart, dateEnd, errorMessage, startedAt]
     ).catch(err => log.warn({ err: err.message, clientId }, 'failed to record GSC daily sync run'));
 }
 
@@ -49,7 +50,7 @@ async function runSync(db) {
     let clients;
     try {
         const res = await db.query(
-            `SELECT id, user_id, gsc_site_url, name
+            `SELECT id, user_id, agency_id, gsc_site_url, name
              FROM seo_clients
              WHERE gsc_site_url IS NOT NULL AND gsc_site_url != ''
              ORDER BY updated_at ASC`
@@ -81,6 +82,7 @@ async function runSync(db) {
             });
             await recordGscSyncRun(db, {
                 userId: client.user_id,
+                agencyId: client.agency_id,
                 clientId: client.id,
                 siteUrl: result.siteUrl || client.gsc_site_url,
                 status: 'success',
@@ -97,6 +99,7 @@ async function runSync(db) {
         } catch (err) {
             await recordGscSyncRun(db, {
                 userId: client.user_id,
+                agencyId: client.agency_id,
                 clientId: client.id,
                 siteUrl: client.gsc_site_url,
                 status: 'failed',

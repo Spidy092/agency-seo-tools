@@ -47,6 +47,7 @@ function discover() {
             schedule: mod.schedule ?? null,
             runOnce: !!mod.runOnce,
             run: mod.run,
+            stop: typeof mod.stop === 'function' ? mod.stop : null,
         });
     }
     _jobs = jobs;
@@ -103,10 +104,19 @@ async function runJob(name) {
     return job.run(_db);
 }
 
-function safeRun(job) {
-    Promise.resolve()
-        .then(() => job.run(_db))
-        .catch(err => log.error({ err: err.message, job: job.name }, 'job failed'));
+async function safeRun(job) {
+    if (job.running) {
+        log.warn({ job: job.name }, 'job already running — skipping overlapping execution');
+        return;
+    }
+    job.running = true;
+    try {
+        await job.run(_db);
+    } catch (err) {
+        log.error({ err: err.message, job: job.name }, 'job failed');
+    } finally {
+        job.running = false;
+    }
 }
 
 /**
@@ -118,6 +128,15 @@ function stopAll() {
         else clearInterval(t);
     }
     _timers = [];
+    for (const job of _jobs) {
+        if (typeof job.stop === 'function') {
+            try {
+                job.stop();
+            } catch (err) {
+                log.error({ err: err.message, job: job.name }, 'error stopping worker job');
+            }
+        }
+    }
     log.info('all workers stopped');
 }
 

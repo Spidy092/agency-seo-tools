@@ -356,6 +356,13 @@ async function initializeDatabase() {
         )
     `);
 
+    await query(`
+        ALTER TABLE users
+            ADD COLUMN IF NOT EXISTS password_reset_digest TEXT,
+            ADD COLUMN IF NOT EXISTS password_reset_expires_at TIMESTAMPTZ,
+            ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0
+    `);
+
     // ─── Agencies Table ───
     await query(`
         CREATE TABLE IF NOT EXISTS agencies (
@@ -842,9 +849,54 @@ async function initializeDatabase() {
             updated_at TIMESTAMPTZ DEFAULT NOW()
         )
     `);
+    await query(`CREATE TABLE IF NOT EXISTS markup_validations (
+        id SERIAL PRIMARY KEY,
+        project_id UUID NOT NULL REFERENCES seo_projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('schema', 'sitemap')),
+        findings JSONB NOT NULL,
+        checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_markup_validations_project
+        ON markup_validations (project_id, checked_at DESC)`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS markup_validation_id INTEGER
+        REFERENCES markup_validations(id) ON DELETE SET NULL`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS markup_finding_index INTEGER`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_markup_finding
+        ON seo_tasks (markup_validation_id, markup_finding_index) WHERE markup_validation_id IS NOT NULL`);
+
     await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS ai_notes JSONB DEFAULT '{}'::jsonb`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS technical_audit_id INTEGER REFERENCES technical_audits(id) ON DELETE SET NULL`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS technical_issue_key TEXT`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS technical_issue_url TEXT`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS finding_status TEXT`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS finding_checked_at TIMESTAMPTZ`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS finding_checked_audit_id INTEGER REFERENCES technical_audits(id) ON DELETE SET NULL`);
     await query(`CREATE INDEX IF NOT EXISTS idx_seo_tasks_project ON seo_tasks(project_id, status)`);
     await query(`CREATE INDEX IF NOT EXISTS idx_seo_tasks_user ON seo_tasks(user_id, status)`);
+    await query(`ALTER TABLE seo_tasks
+        ADD COLUMN IF NOT EXISTS research_keyword_id INTEGER REFERENCES keywords(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS research_task_kind TEXT,
+        ADD COLUMN IF NOT EXISTS research_evidence JSONB`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS uniq_seo_tasks_research_keyword
+        ON seo_tasks(project_id, research_keyword_id, research_task_kind)
+        WHERE research_keyword_id IS NOT NULL`);
+    await query(`ALTER TABLE page_speed_checks ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES seo_projects(id) ON DELETE SET NULL`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_page_speed_checks_project ON page_speed_checks(project_id, created_at DESC)`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS pagespeed_check_id INTEGER REFERENCES page_speed_checks(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS pagespeed_finding_key TEXT, ADD COLUMN IF NOT EXISTS pagespeed_evidence JSONB`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS uniq_seo_tasks_pagespeed_finding
+        ON seo_tasks(pagespeed_check_id, pagespeed_finding_key) WHERE pagespeed_check_id IS NOT NULL`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS onpage_audit_id INTEGER REFERENCES onpage_audits(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS onpage_issue_index INTEGER`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS uniq_seo_tasks_onpage_finding
+        ON seo_tasks(onpage_audit_id, onpage_issue_index) WHERE onpage_audit_id IS NOT NULL`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS performance_key TEXT,
+        ADD COLUMN IF NOT EXISTS performance_evidence JSONB`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS uniq_seo_tasks_performance
+        ON seo_tasks(project_id, performance_key) WHERE performance_key IS NOT NULL`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS rank_alert_id INTEGER REFERENCES alerts(id) ON DELETE SET NULL`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS uniq_seo_tasks_rank_alert ON seo_tasks(rank_alert_id) WHERE rank_alert_id IS NOT NULL`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS uniq_seo_tasks_technical_issue ON seo_tasks(project_id, technical_audit_id, technical_issue_key) WHERE technical_audit_id IS NOT NULL AND technical_issue_key IS NOT NULL`);
 
     // ─── Add onboarding_dismissed to agencies ───
     await query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS onboarding_dismissed BOOLEAN DEFAULT FALSE`);
@@ -859,18 +911,31 @@ async function initializeDatabase() {
 
     // ─── Add assigned_to for client/task assignment to specific members ───
     await query(`ALTER TABLE seo_clients ADD COLUMN IF NOT EXISTS assigned_to UUID REFERENCES users(id) ON DELETE SET NULL`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ`);
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS completed_by UUID REFERENCES users(id) ON DELETE SET NULL`);
+
     await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS assigned_to UUID REFERENCES users(id) ON DELETE SET NULL`);
     await query(`CREATE INDEX IF NOT EXISTS idx_seo_clients_assigned ON seo_clients(assigned_to)`);
     await query(`CREATE INDEX IF NOT EXISTS idx_seo_tasks_assigned ON seo_tasks(assigned_to)`);
 
     // ─── Add agency_id to technical_audits ───
     await query(`ALTER TABLE technical_audits ADD COLUMN IF NOT EXISTS agency_id UUID REFERENCES agencies(id) ON DELETE SET NULL`);
+    await query(`ALTER TABLE technical_audits ADD COLUMN IF NOT EXISTS client_id UUID REFERENCES seo_clients(id) ON DELETE SET NULL`);
+    await query(`ALTER TABLE technical_audits ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES seo_projects(id) ON DELETE SET NULL`);
+    await query(`ALTER TABLE technical_audits ADD COLUMN IF NOT EXISTS recheck_of_audit_id INTEGER REFERENCES technical_audits(id) ON DELETE SET NULL`);
+    await query(`ALTER TABLE technical_audits ADD COLUMN IF NOT EXISTS comparison JSONB`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_technical_audits_project_created ON technical_audits(project_id, created_at DESC)`);
 
     // ─── Add agency_id to page_optimizations ───
     await query(`ALTER TABLE page_optimizations ADD COLUMN IF NOT EXISTS agency_id UUID REFERENCES agencies(id) ON DELETE SET NULL`);
 
     // ─── Add agency_id to page_speed_checks ───
     await query(`ALTER TABLE page_speed_checks ADD COLUMN IF NOT EXISTS agency_id UUID REFERENCES agencies(id) ON DELETE SET NULL`);
+
+    await query(`ALTER TABLE seo_tasks ADD COLUMN IF NOT EXISTS content_brief_id UUID
+        REFERENCES content_briefs(id) ON DELETE SET NULL`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_content_brief
+        ON seo_tasks (content_brief_id) WHERE content_brief_id IS NOT NULL`);
 
     // ─── Add agency_id to content_briefs ───
     await query(`ALTER TABLE content_briefs ADD COLUMN IF NOT EXISTS agency_id UUID REFERENCES agencies(id) ON DELETE SET NULL`);
@@ -879,6 +944,12 @@ async function initializeDatabase() {
     await query(`ALTER TABLE content_rewrite_history ADD COLUMN IF NOT EXISTS agency_id UUID REFERENCES agencies(id) ON DELETE SET NULL`);
     await query(`ALTER TABLE content_rewrite_history ADD COLUMN IF NOT EXISTS sample TEXT`);
     await query(`ALTER TABLE content_rewrite_history ADD COLUMN IF NOT EXISTS target_length INTEGER`);
+
+    await query(`ALTER TABLE content_rewrite_history ADD COLUMN IF NOT EXISTS brief_id UUID
+        REFERENCES content_briefs(id) ON DELETE SET NULL`);
+    await query(`ALTER TABLE content_rewrite_history ADD COLUMN IF NOT EXISTS editorial_review JSONB`);
+
+    await query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS publishing_started_at TIMESTAMPTZ`);
 
     // ─── Add agency_id to posts ───
     await query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS agency_id UUID REFERENCES agencies(id) ON DELETE SET NULL`);
@@ -890,6 +961,14 @@ async function initializeDatabase() {
     await query(`ALTER TABLE seo_reports ADD COLUMN IF NOT EXISTS agency_id UUID REFERENCES agencies(id) ON DELETE SET NULL`);
     await query(`ALTER TABLE seo_reports ADD COLUMN IF NOT EXISTS share_token_hash TEXT`);
     await query(`ALTER TABLE seo_reports ADD COLUMN IF NOT EXISTS share_expires_at TIMESTAMPTZ`);
+    await query(`ALTER TABLE seo_reports
+        ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS approved_by UUID REFERENCES users(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS delivery_recipients JSONB,
+        ADD COLUMN IF NOT EXISTS delivery_started_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS delivery_sent_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS delivery_failed_at TIMESTAMPTZ
+    `);
     await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_seo_reports_share_token_hash ON seo_reports(share_token_hash) WHERE share_token_hash IS NOT NULL`);
 
     // ─── Add agency_id to gsc tables ───
@@ -919,8 +998,33 @@ async function initializeDatabase() {
             created_at TIMESTAMPTZ DEFAULT NOW()
         )
     `);
+    await query(`ALTER TABLE seo_reports ADD COLUMN IF NOT EXISTS delivery_schedule_id
+        INTEGER REFERENCES scheduled_reports(id) ON DELETE SET NULL`);
     await query(`CREATE INDEX IF NOT EXISTS idx_scheduled_reports_active ON scheduled_reports(is_active, next_run_at)`);
     await query(`CREATE INDEX IF NOT EXISTS idx_scheduled_reports_agency ON scheduled_reports(agency_id)`);
+
+    await query(`ALTER TABLE scheduled_reports
+        ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES seo_projects(id) ON DELETE CASCADE,
+        ADD COLUMN IF NOT EXISTS schedule_utc BOOLEAN NOT NULL DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS run_state TEXT NOT NULL DEFAULT 'ready',
+        ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS retry_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS lease_token UUID,
+        ADD COLUMN IF NOT EXISTS last_error TEXT,
+        ADD COLUMN IF NOT EXISTS last_run_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS last_report_id INTEGER REFERENCES seo_reports(id) ON DELETE SET NULL`);
+    await query(`ALTER TABLE seo_tasks
+        ADD COLUMN IF NOT EXISTS automation_schedule_id INTEGER REFERENCES scheduled_reports(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS automation_due_at TIMESTAMPTZ`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_automation_occurrence
+        ON seo_tasks (automation_schedule_id, automation_due_at) WHERE automation_schedule_id IS NOT NULL`);
+
+    await query(`ALTER TABLE seo_reports
+        ADD COLUMN IF NOT EXISTS source_client_id UUID REFERENCES seo_clients(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS source_project_id UUID REFERENCES seo_projects(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS server_snapshot BOOLEAN NOT NULL DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS delivery_receipt JSONB`);
 
     // ─── Project Audits (full SEO audit per project) ───
     // One row per audit run. status moves pending → running → (success|failed|partial).
@@ -1157,6 +1261,76 @@ async function initializeDatabase() {
         )
     `);
     await query(`CREATE INDEX IF NOT EXISTS idx_sitemap_url_filters_client ON sitemap_url_filters(client_id)`);
+
+    // ─── Stage 1 data-truth provenance ───
+    // keywords: rows written before source tracking have NULL data_source/is_real
+    // (unknown provenance) and must never be presented as trusted provider metrics.
+    await query(`ALTER TABLE keywords ADD COLUMN IF NOT EXISTS data_source TEXT`);
+    await query(`ALTER TABLE keywords ADD COLUMN IF NOT EXISTS is_real BOOLEAN`);
+    // Dedicated collection timestamp. The generic updated_at is NOT a collection
+    // time: unrelated edits (bulk saves, re-links) refresh it and would launder
+    // stale rows as fresh. collected_at is written only by provider-backed
+    // writes; rows predating it resolve freshness as unknown (never fresh).
+    // No backfill: inventing collection times for legacy rows is prohibited.
+    await query(`ALTER TABLE keywords ADD COLUMN IF NOT EXISTS collected_at TIMESTAMPTZ`);
+    // competitors: tenant + context scoping for gap analysis. Legacy rows have
+    // NULL agency/project (unknown provenance) and are labelled, not silently mixed.
+    await query(`ALTER TABLE competitors ADD COLUMN IF NOT EXISTS agency_id UUID REFERENCES agencies(id) ON DELETE SET NULL`);
+    await query(`ALTER TABLE competitors ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES seo_projects(id) ON DELETE CASCADE`);
+    await query(`ALTER TABLE competitors ADD COLUMN IF NOT EXISTS location TEXT`);
+    // Search context: recorded from the executed provider request at discovery
+    // time, never invented. NULL = unknown (legacy rows or unconstrained
+    // dimensions such as device, which no current provider tier constrains).
+    // No backfill: inventing context for legacy rows is prohibited.
+    await query(`ALTER TABLE competitors ADD COLUMN IF NOT EXISTS language TEXT`);
+    await query(`ALTER TABLE competitors ADD COLUMN IF NOT EXISTS device TEXT`);
+    await query(`ALTER TABLE competitors ADD COLUMN IF NOT EXISTS engine TEXT`);
+    await query(`ALTER TABLE competitors ADD COLUMN IF NOT EXISTS depth INTEGER`);
+    await query(`ALTER TABLE competitors ADD COLUMN IF NOT EXISTS provider TEXT`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS uniq_competitors_observation_scope
+        ON competitors(domain, keyword_id, (COALESCE(agency_id::text, '')), (COALESCE(project_id::text, '')))`);
+    await query(`ALTER TABLE competitors DROP CONSTRAINT IF EXISTS competitors_domain_keyword_id_key`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_competitors_project ON competitors(project_id, discovered_at DESC)`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_competitors_agency ON competitors(agency_id, domain)`);
+
+    // ─── Rank check observations (evidence log) ───
+    // One row per (project, keyword) collection attempt with its full search
+    // context and outcome. Unlike domain_rankings (current-position cache) and
+    // rank_history (movement log), this table records HOW each observation was
+    // produced: provider, search context, checked depth, and whether collection
+    // succeeded, found no match within depth, or failed. Gap classification
+    // reads this table first; legacy inference (domain_rankings + rank_history,
+    // context unknown) is a labelled fallback. Additive only; history preserved.
+    await query(`
+        CREATE TABLE IF NOT EXISTS rank_check_observations (
+            id SERIAL PRIMARY KEY,
+            agency_id UUID REFERENCES agencies(id) ON DELETE SET NULL,
+            client_id UUID REFERENCES seo_clients(id) ON DELETE CASCADE,
+            project_id UUID REFERENCES seo_projects(id) ON DELETE CASCADE,
+            keyword_id INTEGER REFERENCES keywords(id) ON DELETE CASCADE,
+            domain VARCHAR(255) NOT NULL,
+            location TEXT,
+            language TEXT,
+            device TEXT,
+            engine TEXT,
+            depth INTEGER,
+            provider TEXT,
+            outcome VARCHAR(20) NOT NULL DEFAULT 'observed',
+            rank_position INTEGER DEFAULT 0,
+            url TEXT,
+            error_message TEXT,
+            checked_at TIMESTAMPTZ DEFAULT NOW()
+        )
+    `);
+    await query(`CREATE INDEX IF NOT EXISTS idx_rank_obs_project_keyword ON rank_check_observations(project_id, keyword_id, checked_at DESC)`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_rank_obs_agency ON rank_check_observations(agency_id, checked_at DESC)`);
+    // ranking_pages: OpenPageRank native 0-10 decimal scale. Legacy
+    // domain_authority INTEGER holds 0-100 transformed values; new writes use
+    // openpagerank_decimal + authority_scale so scales are never silently mixed.
+    await query(`ALTER TABLE ranking_pages ADD COLUMN IF NOT EXISTS openpagerank_decimal NUMERIC`);
+    await query(`ALTER TABLE ranking_pages ADD COLUMN IF NOT EXISTS authority_scale TEXT`);
+    await query(`ALTER TABLE ranking_pages ADD COLUMN IF NOT EXISTS authority_provider TEXT`);
+    await query(`ALTER TABLE ranking_pages ADD COLUMN IF NOT EXISTS authority_checked_at TIMESTAMPTZ`);
 
     log.info('✅ database schema initialized');
 }

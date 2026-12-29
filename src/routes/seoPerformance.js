@@ -77,15 +77,19 @@ async function seoPerformanceRoutes(fastify, { db }) {
             return reply.code(403).send({ error: 'Client not found or access denied' });
         }
 
-        const { projectId, limit = 10 } = request.body || {};
+        const { projectId, limit = 10, normalizedUrl } = request.body || {};
+        if (normalizedUrl !== undefined && (typeof normalizedUrl !== 'string' || !normalizedUrl || normalizedUrl.length > 2048)) {
+            return reply.code(400).send({ error: 'A stored page is required' });
+        }
         if (!projectId) return reply.code(400).send({ error: 'projectId is required' });
 
         const projectCheck = await db.query(
             `SELECT p.id
              FROM seo_projects p
              JOIN seo_clients c ON c.id = p.client_id
-             WHERE p.id = $1 AND p.client_id = $2 AND c.agency_id = $3`,
-            [projectId, clientId, ctx.agencyId]
+             WHERE p.id = $1 AND p.client_id = $2 AND c.agency_id = $3
+               AND ($4 <> 'agent' OR c.assigned_to IS NULL OR c.assigned_to = $5)`,
+            [projectId, clientId, ctx.agencyId, ctx.role, ctx.userId]
         );
         if (!projectCheck.rows.length) {
             return reply.code(403).send({ error: 'Project not found or access denied' });
@@ -97,8 +101,9 @@ async function seoPerformanceRoutes(fastify, { db }) {
                 projectId,
                 userId: ctx.userId,
                 agencyId: ctx.agencyId,
-                limit,
+                limit, normalizedUrl,
             });
+            if (normalizedUrl && !tasks.length) return reply.code(409).send({ error: 'This page no longer has a supported opportunity' });
             return { success: true, tasks, generatedCount: tasks.length };
         } catch (err) {
             log.error({ err: err.message, clientId, projectId }, 'failed to create SEO performance tasks');
