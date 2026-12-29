@@ -276,7 +276,7 @@ async function autoGenerateTasks(projectId, userId, saveTask) {
             expectJson: true,
             timeoutMs: 18000,
             maxRetries: 1,
-            providerOrder: ['OpenRouter'],
+            providerOrder: ['Experiential', 'OpenRouter'],
             allowFallback: false,
             maxTokens: 1200,
         });
@@ -460,7 +460,7 @@ async function generateTaskAssistant(taskId, userId, mode = 'full') {
         expectJson: true,
         timeoutMs: 18000,
         maxRetries: 1,
-        providerOrder: ['OpenRouter'],
+        providerOrder: ['Experiential', 'OpenRouter'],
         allowFallback: false,
         maxTokens: 900,
     });

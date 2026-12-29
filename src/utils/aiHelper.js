@@ -62,7 +62,23 @@ async function resilientLlmRequest({ prompt, systemPrompt, expectJson = true, ti
     const scope = workflow.getStore();
     const providers = [];
 
-    // Add OpenRouter as provider 1 if configured
+    const experiential = config.apis.experiential;
+    if (experiential?.key) {
+        if (experiential.url !== 'https://api.experientiallabs.ai/v1/chat/completions') {
+            throw new Error('EXPLABS_URL must use the Experiential Chat Completions endpoint.');
+        }
+        providers.push({
+            name: 'Experiential',
+            url: experiential.url,
+            model: experiential.model,
+            headers: {
+                Authorization: `Bearer ${experiential.key}`,
+                'Content-Type': 'application/json',
+            },
+        });
+    }
+
+    // Existing OpenRouter and Groq configurations retain their relative order.
     if (config.apis.openRouter && config.apis.openRouter.key) {
         providers.push({
             name: 'OpenRouter',
@@ -77,7 +93,6 @@ async function resilientLlmRequest({ prompt, systemPrompt, expectJson = true, ti
         });
     }
 
-    // Add Groq as provider 2 if configured
     if (config.apis.groq && config.apis.groq.key) {
         providers.push({
             name: 'Groq',
@@ -105,7 +120,7 @@ async function resilientLlmRequest({ prompt, systemPrompt, expectJson = true, ti
     }
 
     if (activeProviders.length === 0) {
-        throw new Error('No AI providers configured. Please set OPENROUTER_API_KEY or GROQ_API_KEY in your .env file.');
+        throw new Error('No AI providers configured. Set EXPLABS_API_KEY, OPENROUTER_API_KEY, or GROQ_API_KEY in the runtime environment.');
     }
 
     let lastError = 'unavailable';
@@ -133,6 +148,7 @@ async function resilientLlmRequest({ prompt, systemPrompt, expectJson = true, ti
             try {
                 const response = await fetch(provider.url, {
                     method: 'POST',
+                    redirect: 'error',
                     headers: provider.headers,
                     body: JSON.stringify(payload),
                     signal: globalThis.AbortSignal.timeout(Math.min(timeoutMs, remaining)),
