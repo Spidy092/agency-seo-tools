@@ -623,7 +623,7 @@ function initCommandPalette() {
 function initDarkMode() {
     const toggle = $('#themeToggle');
     const html = document.documentElement;
-    const saved = localStorage.getItem('theme');
+    const saved = html.getAttribute('data-theme');
 
     if (saved === 'dark') {
         html.setAttribute('data-theme', 'dark');
@@ -806,6 +806,7 @@ function navigateTo(page, isPopState = false) {
     $$('.page').forEach(p => {
         p.classList.toggle('active', p.id === `page-${page}`);
     });
+    document.getElementById('initial-page-style')?.remove();
     // announce for SR
     const live = document.getElementById('pageContentLive');
     if (live) {

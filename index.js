@@ -114,6 +114,7 @@ async function main() {
             return reply.view('index.ejs', {
                 title: 'Keyword Analyzer & Social Poster',
                 version: '1.0.0',
+                initialPage: route.slice(1) || 'dashboard',
             });
         });
     });

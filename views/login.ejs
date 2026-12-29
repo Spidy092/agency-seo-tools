@@ -3,15 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#F6F5F0">
+    <meta name="theme-color" content="#F2F5F7">
     <meta name="color-scheme" content="light dark">
     <meta name="description" content="Evidence Desk — sign in to continue to your SEO workspace">
     <title>Sign in — Evidence Desk</title>
     <link rel="icon" type="image/x-icon" href="/public/favicon.ico">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="/public/js/initial-theme.js"></script>
     <link rel="stylesheet" href="/public/css/style.css">
     <link rel="stylesheet" href="/public/css/evidence-desk.css">
     <style>
@@ -24,7 +22,7 @@
             padding: 24px 16px;
             background: var(--ed-canvas);
             color: var(--ed-ink);
-            font-family: "Plus Jakarta Sans", sans-serif;
+            font-family: var(--ed-font);
         }
         .ed-login-wrap { width: 100%; max-width: 440px; }
         .ed-login-kicker {
@@ -53,7 +51,7 @@
         .ed-login-field { margin-bottom: 14px; }
         .ed-login-field label {
             display: block; margin-bottom: 7px;
-            color: var(--ed-ink); font: 800 10px "IBM Plex Mono", monospace; letter-spacing: 0.06em; text-transform: uppercase;
+            color: var(--ed-ink); font: 650 14px var(--ed-font);
         }
         .ed-login-field label small { float: right; text-transform: none; letter-spacing: 0; font-weight: 600; }
         .ed-login-field label small a { color: var(--ed-copper-dark); text-decoration: none; }
@@ -68,12 +66,12 @@
             padding: 11px 12px 11px 34px;
             border: 1px solid var(--ed-line); border-radius: 6px;
             background: var(--ed-surface); color: var(--ed-ink);
-            font-size: 13px; font-weight: 500;
+            font-size: 16px; font-weight: 500;
         }
-        .ed-login-field input::placeholder { color: #9AA6A0; }
-        .ed-login-field input:focus { border-color: var(--ed-copper); box-shadow: 0 0 0 3px rgba(183,85,44,0.12); outline: 0; }
+        .ed-login-field input::placeholder { color: var(--ed-muted); }
+        .ed-login-field input:focus { border-color: var(--ed-copper); box-shadow: 0 0 0 3px rgba(0, 103, 95, 0.12); outline: 0; }
         .ed-login-field input[aria-invalid="true"] { border-color: var(--ed-red); }
-        .ed-field-hint { margin-top: 6px; color: var(--ed-muted); font-size: 10px; line-height: 1.4; }
+        .ed-field-hint { margin-top: 6px; color: var(--ed-muted); font-size: 12px; line-height: 1.5; }
         .ed-alert {
             display: flex; gap: 10px; align-items: flex-start;
             padding: 10px 12px; border-radius: 6px; border: 1px solid;
@@ -85,14 +83,14 @@
         .ed-login-submit {
             width: 100%; min-height: 44px;
             display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-            background: var(--ed-copper); color: #fff; border: 1px solid transparent; border-radius: 6px;
+            background: var(--ed-copper); color: var(--ed-on-accent); border: 1px solid transparent; border-radius: 6px;
             font-size: 11px; font-weight: 800; letter-spacing: -0.01em; cursor: pointer;
             transition: transform 150ms ease, background 150ms ease;
         }
         .ed-login-submit:hover { background: var(--ed-copper-dark); transform: translateY(-1px); }
         .ed-login-submit:active { transform: none; }
         .ed-login-submit:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
-        .ed-login-submit:focus-visible { outline: 3px solid rgba(183,85,44,0.3); outline-offset: 2px; }
+        .ed-login-submit:focus-visible { outline: 3px solid rgba(0, 103, 95, 0.3); outline-offset: 2px; }
         .ed-login-meta {
             margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ed-line);
             text-align: center;
@@ -103,7 +101,7 @@
         }
         .ed-login-toggle strong { color: var(--ed-copper-dark); }
         .ed-login-toggle:hover strong { color: var(--ed-copper); }
-        .ed-login-toggle:focus-visible { outline: 3px solid rgba(183,85,44,0.3); outline-offset: 2px; border-radius: 4px; }
+        .ed-login-toggle:focus-visible { outline: 3px solid rgba(0, 103, 95, 0.3); outline-offset: 2px; border-radius: 4px; }
         .ed-login-foot {
             margin-top: 18px; text-align: center;
             color: var(--ed-muted); font: 10px "IBM Plex Mono", monospace; line-height: 1.6;
@@ -118,7 +116,6 @@
     <div class="ed-login-wrap">
         <div class="ed-login-kicker">
             <p class="ed-eyebrow" style="margin:0 0 6px; text-align:center;">Evidence desk / sign in</p>
-            <div style="color:var(--ed-muted); font:10px 'IBM Plex Mono',monospace;">Paper · Ink · Copper · Mono</div>
         </div>
 
         <div class="ed-login-card">

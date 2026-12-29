@@ -4,17 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Advanced SEO Keyword Research, Competitor Analysis, and Rank Tracking Tool">
-    <meta name="theme-color" content="#F6F5F0">
+    <meta name="theme-color" content="#F2F5F7">
     <meta name="color-scheme" content="light dark">
     <title><%= title %></title>
     <link rel="icon" type="image/x-icon" href="/public/favicon.ico">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="preconnect" href="https://api.fontshare.com">
     <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <script src="/public/js/initial-theme.js"></script>
     <link rel="stylesheet" href="/public/css/style.css">
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700,800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="/public/css/onpage.css">
     <link rel="stylesheet" href="/public/css/technical.css">
@@ -25,6 +21,12 @@
     <link rel="stylesheet" href="/public/css/autopilot.css">
     <link rel="stylesheet" href="/public/css/evidence-desk.css">
 
+    <% if (initialPage !== 'dashboard') { %>
+    <style id="initial-page-style">
+        #page-dashboard { display: none; }
+        #page-<%= initialPage %> { display: block; }
+    </style>
+    <% } %>
 </head>
 <body>
     <a href="#main-content" class="skip-link">Skip to content</a>
@@ -190,7 +192,7 @@
                     <nav class="breadcrumbs" id="breadcrumbs">
                         <span class="breadcrumb-item"><i class="fas fa-home"></i></span>
                     </nav>
-                    <h1 id="pageTitle" tabindex="-1">Dashboard</h1>
+                    <h1 id="pageTitle" tabindex="-1"><%= initialPage === 'dashboard' ? 'Dashboard' : initialPage.replaceAll('-', ' ').replace(/^./, char => char.toUpperCase()) %></h1>
                 </div>
             </div>
             
