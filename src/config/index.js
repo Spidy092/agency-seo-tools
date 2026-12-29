@@ -48,6 +48,11 @@ module.exports = {
             dailyLimit: 33000,
             url: 'https://openpagerank.com/api/v1.0/getPageRank',
         },
+        experiential: {
+            key: process.env.EXPLABS_API_KEY,
+            url: process.env.EXPLABS_URL || 'https://api.experientiallabs.ai/v1/chat/completions',
+            model: process.env.EXPLABS_MODEL || 'gpt-6-luna:free',
+        },
         openRouter: {
             key: process.env.OPENROUTER_API_KEY,
             url: process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1/chat/completions',
