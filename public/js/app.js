@@ -1520,6 +1520,7 @@ function loadHumanizerHistoryItem(index) {
     if (!item) return;
 
     $('#humanizerInput').value = item.input_text || '';
+    $('#humanizerInput').dispatchEvent(new Event('input'));
     $('#humanizerOutput').value = item.output_text || '';
     $('#humanizerMode').value = item.mode || 'standard';
     toggleHumanizerModeFields();

@@ -1,0 +1,3 @@
+The style review section adapts [blader/humanizer v5.0.2](https://github.com/blader/humanizer/blob/897c4c2d4ba6af94e842382c0a1df9fea419e121/SKILL.md) under the [MIT license](LICENSE.blader-humanizer). The application loads a reviewed local subset. No upstream tools, installation or runtime downloads are needed. The upstream allowance for adding facts from memory is excluded. Our editorial workflow requires supplied evidence.
+
+Run `npx vitest run tests/unit/aiWorkflow.test.js tests/unit/editorialReview.test.js tests/unit/humanizerService.test.js` after edits. These tests check prompt delivery, source preservation during outages and selected factual differences. They cannot establish the quality of a provider’s prose.

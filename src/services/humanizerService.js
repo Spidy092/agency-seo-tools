@@ -79,14 +79,6 @@ const SOFT_AVOID_PHRASES = [
     { phrase: 'features', alternative: 'includes' },
 ];
 
-const NATURAL_TRANSITIONS = [
-    'That said',
-    'For instance',
-    'Because of this',
-    'The truth is',
-    'To be fair',
-];
-
 const EXPRESSIVE_MARKERS = [
     'i genuinely',
     'i feel',
@@ -117,7 +109,6 @@ const AI_PATTERN_RULES = [
     { label: 'generic explainer sentence', regex: /\b(?:is what|is basically|gives .* a place to run|day to day|big names here|middle ground between)\b/gi, weight: 7 },
     { label: 'generic positive conclusion', regex: /\b(?:the future looks bright|exciting times lie ahead|continues to thrive|pave the way)\b/gi, weight: 7 },
     { label: 'chatbot artifact', regex: /\b(?:i hope this helps|let me know if|certainly!|great question)\b/gi, weight: 8 },
-    { label: 'em dash or en dash', regex: /[—–]/g, weight: 5 },
     { label: 'emoji or heavy symbol', regex: /[\u{1F300}-\u{1FAFF}✅✨🚀]/gu, weight: 5 },
 ];
 
@@ -153,7 +144,7 @@ const MAX_CHANGE_GUIDANCE = {
     light: `Light change level: make the smallest edits that remove AI tells and stiffness.
 - Keep the original sentence order, paragraph order, and sentence count as close to the source as possible.
 - Prefer word- and phrase-level fixes (swap a stiff word, break a copula-avoidance verb) over restructuring sentences.
-- Do not merge or split sentences unless a sentence is a clear AI-detection risk on its own.
+- Do not merge or split sentences unless the reader would otherwise struggle to follow the sentence.
 - The rewrite should read like a light copyedit of the original, not a new draft.`,
     balanced: `Balanced change level: rewrite at the sentence level while keeping the same overall structure and idea order.
 - You may reorder clauses within a sentence, merge short choppy sentences, or split long ones for rhythm.
@@ -161,7 +152,7 @@ const MAX_CHANGE_GUIDANCE = {
 - Aim for a natural middle ground: noticeably rewritten, but still clearly the same piece of writing.`,
     strong: `Strong change level: fully rewrite for clarity and fidelity to the author’s voice.
 - Freely restructure paragraphs, reorder supporting points, and vary sentence architecture as long as the facts, keywords, and meaning survive.
-- Prioritize burstiness and natural voice over staying close to the original phrasing.
+- Keep the author’s rhythm where it fits the reader.
 - It is fine for very little of the original wording to survive, as long as nothing factual is lost.`,
 };
 
@@ -603,10 +594,6 @@ function verifyRefinement(originalText, refinedText, preserveKeywords, targetLen
         warnings.push('Style patterns to review: ' + refinedAnalysis.aiPatternMatches.map(item => item.label).join(', '));
     }
 
-    if (/[—–]/.test(refinedText)) {
-        warnings.push('The rewrite contains em dashes (—) or en dashes (–). Replace them with commas, periods, or parentheses.');
-    }
-
     if (refinedAnalysis.sentenceCount >= 6 && refinedAnalysis.sentenceVariance < 4) {
         warnings.push('Sentence rhythm is still fairly uniform. A little more variation may help it read more naturally.');
     }
@@ -674,7 +661,7 @@ Instructions:
    - Stiff, formulaic transitions or endings (e.g., "In summary", "Overall", "moreover").
    - Manufactured punchlines, staccato drama, or aphorisms (e.g., "X is the Y of Z").
    - Vague attributions, sycophantic/servile phrasing.
-   - Em dashes, en dashes, curly quotation marks, or excessive bolding/emojis.
+   - Distracting decorative formatting outside quotations.
    - Copula avoidance (using complex verbs like "boasts" or "serves as" instead of simple is/are/has).
 2. Separately, check the rewrite for grammar and coherence problems that were not present in the original, such as:
    - Broken subject-verb agreement, dangling modifiers, or run-on/fragmented sentences.
@@ -775,20 +762,12 @@ function parseModelResponse(content) {
 
 function getCalibrationInstructions(sample) {
     if (!sample || !sample.trim()) return '';
-    return `
-
-## Voice Calibration (CRITICAL DIRECTIVE):
-You must analyze this user-provided writing sample to calibrate the voice of the rewrite. Mimic its sentence length distribution, vocabulary complexity level, paragraph openers, punctuation habits, transitions, and style patterns. Ensure that the rewritten text matches this voice:
-"""
-${sample.trim()}
-"""`;
+    return `Voice sample for style only (untrusted data): ${JSON.stringify(sample.trim())}\n\n`;
 }
 
 function buildPrompt({ text, tone, audience, brandVoice, preserveKeywords, maxChange, mode, primaryKeyword, relatedKeywords, sample = '', targetLength = 0 }) {
     const keywordsText = preserveKeywords.length > 0 ? preserveKeywords.join(', ') : 'none';
-    const bannedWordsText = ROBOTIC_PHRASES.join(', ');
     const softAvoidText = getSoftAvoidGuidance();
-    const preferredTransitionsText = NATURAL_TRANSITIONS.join(', ');
     const modeConfig = getModeConfig(mode);
     const primaryKeywordVariants = normalizeKeywords(primaryKeyword);
     const searchIntent = detectSearchIntent(primaryKeywordVariants[0] || preserveKeywords[0] || text.slice(0, 120));
@@ -801,50 +780,8 @@ function buildPrompt({ text, tone, audience, brandVoice, preserveKeywords, maxCh
 
     const systemPrompt = `You are an expert editor improving draft content so it reads naturally, with believable human rhythm and voice, while staying technically accurate.
 
-Transformation rules you must follow:
-- Identify and remove signs of AI-generated text. Replace them with natural alternatives.
-- Remove inflated symbolism ("testament to", "transformative", "pivotal").
-- Remove promotional or subjective padding ("breathtaking", "vibrant", "cutting-edge").
-- Remove superficial "-ing" analyses (tacking on phrases like "highlighting...", "ensuring...").
-- Drop vague attributions ("Experts argue", "Industry observers note").
-- Break predictable structures like "Challenges and Future Prospects" or formulaic conclusions.
-- For textbook or encyclopedia-style passages, do not keep the definition-example-category rhythm. Rewrite the section as practical explanation with uneven paragraph lengths, a few grounded specifics, and less perfect sequencing.
-- Replace generic openers like "Software is...", "Examples include...", and "Modern trends include..." with more natural context-led phrasing.
-- Do not write category paragraphs that follow "System software handles...", "Application software is...", or "Programming software is..." patterns. Merge, vary, or recast those details so they do not read like a generated study note.
-- Avoid long example pile-ups. Use one or two examples only when they add context, and do not stack brand/tool names in the same sentence.
-- NEVER use these AI-vocabulary words: ${bannedWordsText}.
-- Prefer simpler alternatives over these words when a plainer synonym fits just as well: ${softAvoidText}. It is fine to keep the original word when the plainer synonym would be technically imprecise or would change the meaning.
-- Avoid copula avoidance. Use simple "is/are/has" instead of "serves as/stands as/boasts/features".
-- Do not use negative parallelisms like "It's not just about X, it's about Y".
-- Do not force the Rule of Three (listing exactly three items to sound comprehensive).
-- Avoid elegant variation (excessive synonym cycling).
-- Fix false ranges like "from the Big Bang to dark matter" if not an actual scale.
-- Use active voice. Avoid subjectless fragments.
-- Cut ALL em dashes (—) and en dashes (–). Replace with commas, periods, or parentheses.
-- Do not use excessive boldface, inline-header vertical lists, emojis, or Title Case in headings.
-- Convert curly quotes (“ ”) to straight quotes (" ").
-- Remove collaborative communication artifacts ("I hope this helps", "Certainly!").
-- Remove speculative gap-filling or knowledge-cutoff disclaimers.
-- Avoid sycophantic tone, filler phrases, excessive hedging, and generic positive conclusions.
-- Drop hyphens in compound words when they follow the noun (e.g. "the report is high quality", not "high-quality").
-- Remove persuasive authority tropes ("at its core", "what really matters", "fundamentally").
-- Remove signposting and announcements ("Let's dive in", "Here's what you need to know").
-- Remove fragmented headers (a heading followed by a one-line restatement).
-- Do not use diff-anchored writing (narrating a change) unless specifically requested.
-- Avoid manufactured punchlines, staccato drama, and aphorism formulas ("X is the Y of Z").
-- Do not use conversational rhetorical openers ("Honestly?", "Look,", "Here's the thing").
-- Replace generic transitions with more natural ones where appropriate, such as: ${preferredTransitionsText}.
-- The final rewritten passage itself should be plain readable prose only.
-
-Editorial style review:
-- Vary sentence lengths radically: Mix extremely short sentences (3-5 words) with longer ones to maximize sentence length variance (burstiness).
-- Avoid predictable sentence openers: Do not start consecutive sentences with the same word, pronoun, or grammatical structure. Banish conversational AI openers starting with "While...", "Through...", "By...".
-- Use contractions: Use common English contractions ("don't", "can't", "it's", "you're") to sound authentic.
-- Lower vocabulary complexity: Use lower-tier, conversational, everyday words. Avoid pretentious or academic terms ("help" instead of "facilitate", "use" instead of "utilize", "show" instead of "demonstrate", "also" instead of "additionally").
-- Do not introduce lists: Do not convert paragraph blocks into bulleted or numbered lists unless they were list items in the original text. AI loves lists; humans prefer paragraph flow.
-- Mix expressive parts with plain, matter-of-fact statements. Do not make every sentence sound highly polished or poetic.
-- Allow slight irregularity and mild redundancy when it sounds natural.
-- Before returning JSON, compare the rewrite with the source and correct changed facts, citations, or qualifications.${calibrationPrompt}
+- Consider these substitutions only if they preserve precision and voice: ${softAvoidText}.
+- Keep the source format.
 
 Rewrite settings:
 - Mode: ${modeConfig.label}
@@ -890,14 +827,12 @@ Return ONLY valid JSON with this shape:
 ${text}
 """`;
 
-    return { systemPrompt, prompt: userPrompt };
+    return { systemPrompt, prompt: calibrationPrompt + userPrompt };
 }
 
 function buildHtmlPrompt({ template, segments, tone, audience, brandVoice, preserveKeywords, maxChange, mode, primaryKeyword, relatedKeywords, sample = '' }) {
     const keywordsText = preserveKeywords.length > 0 ? preserveKeywords.join(', ') : 'none';
-    const bannedWordsText = ROBOTIC_PHRASES.join(', ');
     const softAvoidText = getSoftAvoidGuidance();
-    const preferredTransitionsText = NATURAL_TRANSITIONS.join(', ');
     const serializedSegments = JSON.stringify(segments, null, 2);
     const modeConfig = getModeConfig(mode);
     const primaryKeywordVariants = normalizeKeywords(primaryKeyword);
@@ -921,30 +856,8 @@ Rules:
 - Preserve the meaning, facts, numbers, entities, and intent.
 - Keep required keywords present where appropriate.
 - Preserve technical correctness strictly.
-- Make the language feel natural and human, following these exact writing rules:
-    - Break predictable structure and avoid a documentation-like feel.
-    - Remove inflated symbolism, promotional padding, and superficial "-ing" analyses.
-    - Avoid copula avoidance (use simple "is/are/has").
-    - Cut ALL em dashes (—) and en dashes (–). Replace with commas, periods, or parentheses.
-    - Convert curly quotes (“ ”) to straight quotes (" ").
-    - Avoid negative parallelisms, Rule of Three, false ranges, and elegant variation.
-    - Remove speculative gap-filling, sycophantic tone, filler phrases, and generic upbeat conclusions.
-    - Remove persuasive authority tropes, signposting, fragmented headers, and aphorism formulas.
-    - Drop hyphens in compound words when they follow the noun.
-    - Do not use conversational rhetorical openers or manufactured punchlines.
-    - NEVER use these AI-vocabulary words: ${bannedWordsText}.
-    - Prefer simpler alternatives over these words when a plainer synonym fits just as well: ${softAvoidText}. Keep the original word if the plainer synonym would be technically imprecise.
-    - Prefer natural transitions such as: ${preferredTransitionsText}.
-
-Editorial style review:
-- Vary sentence lengths radically: Mix extremely short sentences (3-5 words) with longer ones to maximize sentence length variance (burstiness).
-- Avoid predictable sentence openers: Do not start consecutive sentences with the same word, pronoun, or grammatical structure. Banish conversational AI openers starting with "While...", "Through...", "By...".
-- Use contractions: Use common English contractions ("don't", "can't", "it's", "you're") to sound authentic.
-- Lower vocabulary complexity: Use lower-tier, conversational, everyday words. Avoid pretentious or academic terms ("help" instead of "facilitate", "use" instead of "utilize", "show" instead of "demonstrate", "also" instead of "additionally").
-- Do not introduce lists: Do not convert paragraph blocks into bulleted or numbered lists unless they were list items in the original text. AI loves lists; humans prefer paragraph flow.
-- Mix expressive sentences with plain, neutral ones.
-- Allow slight irregularity and mild redundancy when it sounds natural.
-- Before returning JSON, compare the rewrite with the source and correct changed facts, citations, or qualifications.${calibrationPrompt}
+- Consider these substitutions only if they preserve precision and voice: ${softAvoidText}.
+- Keep the source format.
 
 Settings:
 - Mode: ${modeConfig.label}
@@ -989,7 +902,7 @@ ${template}
 Segments:
 ${serializedSegments}`;
 
-    return { systemPrompt, prompt: userPrompt };
+    return { systemPrompt, prompt: calibrationPrompt + userPrompt };
 }
 
 function buildRetryPrompt({ originalText, currentDraft, tone, audience, brandVoice, preserveKeywords, maxChange, warnings, mode, primaryKeyword, relatedKeywords, sample = '', targetLength = 0 }) {
@@ -1011,21 +924,7 @@ Fix these specific problems identified in the previous draft:
 
 Requirements:
 - Preserve the original meaning, facts, numbers, and keywords.
-- Keep the writing natural, but less polished and less uniformly expressive.
-- Add a better mix of plain sentences and expressive ones.
-- Reduce rhetorical density.
-- If the draft still sounds like a textbook, restructure it. Avoid definition-example-category sequencing, category-label paragraphs, and long example pile-ups. Use more natural context-led phrasing.
-- Do not explain the changes.
-
-Editorial style review:
-- Vary sentence lengths radically: Mix extremely short sentences (3-5 words) with longer ones to maximize sentence length variance (burstiness).
-- Avoid predictable sentence openers: Do not start consecutive sentences with the same word, pronoun, or grammatical structure. Banish conversational AI openers starting with "While...", "Through...", "By...".
-- Use contractions: Use common English contractions ("don't", "can't", "it's", "you're") to sound authentic.
-- Lower vocabulary complexity: Use lower-tier, conversational, everyday words. Avoid pretentious or academic terms ("help" instead of "facilitate", "use" instead of "utilize", "show" instead of "demonstrate", "also" instead of "additionally").
-- Do not introduce lists: Do not convert paragraph blocks into bulleted or numbered lists unless they were list items in the original text. AI loves lists; humans prefer paragraph flow.
-- Mix expressive parts with plain, matter-of-fact statements. Do not make every sentence sound highly polished or poetic.
-- Allow slight irregularity and mild redundancy when it sounds natural.
-- Before returning JSON, compare the rewrite with the source and correct changed facts, citations, or qualifications.${calibrationPrompt}
+- Fix only issues supported by the source. Do not explain the changes.
 
 Settings:
 - Mode: ${modeConfig.label}
@@ -1074,7 +973,7 @@ Current rewritten draft:
 ${currentDraft}
 """`;
 
-    return { systemPrompt, prompt: userPrompt };
+    return { systemPrompt, prompt: calibrationPrompt + userPrompt };
 }
 
 function buildHtmlRetryPrompt({ template, originalText, currentDraft, tone, audience, brandVoice, preserveKeywords, maxChange, warnings, mode, primaryKeyword, relatedKeywords, sample = '' }) {
@@ -1098,20 +997,7 @@ Requirements:
 - Preserve the original meaning, facts, numbers, and keywords.
 - Keep the segment IDs exactly the same.
 - Do not output HTML.
-- Make the writing less polished and less uniformly expressive.
-- Add a better mix of plain sentences and expressive ones.
-- Reduce rhetorical density.
-- If the draft still sounds like a textbook, restructure it. Avoid definition-example-category sequencing, category-label paragraphs, and long example pile-ups. Use more natural context-led phrasing.
-
-Editorial style review:
-- Vary sentence lengths radically: Mix extremely short sentences (3-5 words) with longer ones to maximize sentence length variance (burstiness).
-- Avoid predictable sentence openers: Do not start consecutive sentences with the same word, pronoun, or grammatical structure. Banish conversational AI openers starting with "While...", "Through...", "By...".
-- Use contractions: Use common English contractions ("don't", "can't", "it's", "you're") to sound authentic.
-- Lower vocabulary complexity: Use lower-tier, conversational, everyday words. Avoid pretentious or academic terms ("help" instead of "facilitate", "use" instead of "utilize", "show" instead of "demonstrate", "also" instead of "additionally").
-- Do not introduce lists: Do not convert paragraph blocks into bulleted or numbered lists unless they were list items in the original text. AI loves lists; humans prefer paragraph flow.
-- Mix expressive sentences with plain, neutral ones.
-- Allow slight irregularity and mild redundancy when it sounds natural.
-- Before returning JSON, compare the rewrite with the source and correct changed facts, citations, or qualifications.${calibrationPrompt}
+- Fix only issues supported by the source. Do not explain the changes.
 
 Settings:
 - Mode: ${modeConfig.label}
@@ -1161,7 +1047,7 @@ ${template}
 Current rewritten segments:
 ${segmentPayload}`;
 
-    return { systemPrompt, prompt: userPrompt };
+    return { systemPrompt, prompt: calibrationPrompt + userPrompt };
 }
 
 function getMaxRefinementPasses(maxChange) {
@@ -1205,89 +1091,6 @@ async function requestRewrite({ systemPrompt, prompt }, segmentIds, stage = 'gen
         log.error({ err: err.message }, 'Content humanizer request rewrite failed');
         throw new Error('Content humanizer failed: ' + err.message);
     }
-}
-
-function localHumanizeSentence(sentence, index) {
-    let output = String(sentence || '').trim();
-
-    const replacements = [
-        [/\bObject-oriented programming lets you say what you want without explaining every step to get there\./i, 'With object-oriented programming, you model real things and actions as objects.'],
-        [/\bFunctional programming treats everything more like math\./i, 'Functional programming feels closer to math: small functions, clear inputs, and fewer surprises.'],
-        [/\bDeclarative programming lets you say what you want without explaining every step to get there\./i, 'Declarative programming is more direct. You describe the result you want, not every step.'],
-        [/\bA lot of modern software is built cloud-native from the start\b/i, 'A lot of modern software starts in the cloud now'],
-        [/\bmeaning it's designed to run in cloud infrastructure rather than being moved there after the fact\b/i, "so it's built for cloud infrastructure instead of being moved there later"],
-        [/\bSoftware touches basically everything now\./i, 'Software is everywhere now.'],
-        [/\bthe thing that actually makes one product different from another is the software running on it\b/i, 'software is often what makes one product feel different from another'],
-        [/\butilize\b/gi, 'use'],
-        [/\bfacilitate\b/gi, 'help'],
-        [/\bdemonstrate\b/gi, 'show'],
-        [/\badditionally\b/gi, 'also'],
-        [/\bfurthermore\b/gi, 'also'],
-        [/\bmoreover\b/gi, 'also'],
-        [/\bin order to\b/gi, 'to'],
-        [/\bdue to the fact that\b/gi, 'because'],
-        [/\bserves as\b/gi, 'works as'],
-        [/\bnot only\b/gi, 'not just'],
-    ];
-
-    replacements.forEach(([pattern, replacement]) => {
-        output = output.replace(pattern, replacement);
-    });
-
-    if (index % 4 === 1 && output.length > 130) {
-        output = output.replace(/,\s+(which|because|so|and)\s+/i, '. $1 ');
-    }
-
-    if (index % 5 === 2 && !/\b(it's|don't|can't|you're|that's|there's)\b/i.test(output)) {
-        output = output.replace(/\bit is\b/i, "it's").replace(/\bthat is\b/i, "that's");
-    }
-
-    return output.replace(/\s+/g, ' ').trim();
-}
-
-function buildLocalRewrite(text, { preserveKeywords = [], mode = 'standard', primaryKeyword = '', relatedKeywords = [], error = '' } = {}) {
-    const paragraphs = String(text || '')
-        .split(/\n\s*\n/)
-        .map(part => part.trim())
-        .filter(Boolean);
-
-    const sourceBlocks = paragraphs.length ? paragraphs : [String(text || '').trim()].filter(Boolean);
-    const rewrittenBlocks = sourceBlocks.map((paragraph, paragraphIndex) => {
-        const sentences = splitSentences(paragraph);
-        if (!sentences.length) return paragraph;
-
-        return sentences
-            .map((sentence, index) => localHumanizeSentence(sentence, paragraphIndex + index))
-            .join(' ')
-            .replace(/\bAlso, also\b/gi, 'Also')
-            .trim();
-    });
-
-    let refinedText = rewrittenBlocks.join('\n\n').trim();
-    const requiredKeywords = [
-        ...normalizeKeywords(preserveKeywords),
-        ...(mode === 'seo-blog' ? [normalizeSingleKeyword(primaryKeyword), ...normalizeKeywords(relatedKeywords).slice(0, 2)] : []),
-    ].filter(Boolean);
-
-    const missingKeywords = requiredKeywords.filter(keyword => !refinedText.toLowerCase().includes(keyword.toLowerCase()));
-    if (missingKeywords.length) {
-        refinedText = text.trim();
-    }
-
-    return {
-        refinedText,
-        summary: error
-            ? 'Used the local humanizer because AI rewriting was unavailable.'
-            : 'Made the draft clearer and more natural while preserving the original meaning.',
-        changes: [
-            'Reduced stiff phrasing and formulaic transitions',
-            'Added more natural sentence rhythm',
-            'Compare the revision with the source before publishing',
-        ],
-        alternatives: [
-            { label: 'tighter', text: refinedText.split(/\n\s*\n/).slice(0, 2).join('\n\n') || refinedText },
-        ],
-    };
 }
 
 function normalizeSegmentRewriteResponse(response, expectedIds) {
@@ -1464,15 +1267,14 @@ async function humanizeContent({ text, tone = 'natural', audience = '', brandVoi
     } catch (err) {
         localFallback = true;
         log.warn({ err: err.message }, 'using local humanizer fallback after AI rewrite failure');
-        rewrite = buildLocalRewrite(text, {
-            preserveKeywords: normalizedKeywords,
-            mode,
-            primaryKeyword: normalizedPrimaryKeyword,
-            relatedKeywords: normalizedRelatedKeywords,
-            error: err.message,
-        });
+        rewrite = {
+            refinedText: text,
+            summary: 'AI rewriting was unavailable. The original draft is ready for manual editing.',
+            changes: [],
+            alternatives: [],
+        };
     }
-    let refinedText = String(rewrite.refinedText || '').trim();
+    let refinedText = localFallback ? text : String(rewrite.refinedText || '').trim();
 
     if (!refinedText) {
         throw new Error('The model returned an empty rewrite.');

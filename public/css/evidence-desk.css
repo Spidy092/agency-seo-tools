@@ -1156,3 +1156,23 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
     outline-offset: 2px;
 }
 .ed-tracking-table { max-width: 100%; overflow-x: auto; }
+
+#page-humanizer .form-group label {
+    font-size: 14px;
+    letter-spacing: normal;
+    text-transform: none;
+}
+#page-humanizer :is(#humanizerInput, #humanizerOutput, #humanizerDiffContainer) {
+    background: var(--ed-surface) !important;
+    color: var(--ed-ink) !important;
+    font: 16px/1.65 var(--ed-font) !important;
+}
+#sourceWordCount { display: block; margin-bottom: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+#page-humanizer .card-header { flex-wrap: wrap; }
+#page-humanizer #humanizerSummary { color: var(--ed-muted) !important; }
+
+/* Reserve the breadcrumb row and search action before JavaScript initializes. */
+.breadcrumbs { min-height: 20px; }
+@media (max-width: 768px) {
+    #headerSearchBtn { display: inline-flex !important; }
+}
