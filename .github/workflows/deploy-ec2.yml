@@ -1,33 +1,21 @@
-name: Deploy Evidence Desk to EC2
+name: Build Evidence Desk EC2 release
 on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: evidence-desk-production
-  cancel-in-progress: false
 jobs:
-  deploy:
+  build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: production
-    env:
-      DEPLOY_HOST: dm.swaragh.org.in
-      DEPLOY_KEY: ${{ secrets.EC2_DEPLOY_KEY }}
-      DEPLOY_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build and transfer release image
+      - name: Build release image
         run: |
-          set -euo pipefail
-          install -m 700 -d ~/.ssh
-          umask 077
-          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/evidence
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           docker build -t "evidence-desk:$GITHUB_SHA" .
-          docker save "evidence-desk:$GITHUB_SHA" | gzip | ssh -i ~/.ssh/evidence "ec2-user@$DEPLOY_HOST" 'gzip -dc | sudo docker load'
-      - name: Start release and verify HTTPS
-        run: |
-          set -euo pipefail
-          ssh -i ~/.ssh/evidence "ec2-user@$DEPLOY_HOST" "bash -s -- evidence-desk:$GITHUB_SHA" < scripts/deploy-ec2-release.sh
-          curl --fail --show-error --silent --retry 12 --retry-all-errors --retry-delay 5 --max-time 10 "https://$DEPLOY_HOST/health/ready"
+          docker save "evidence-desk:$GITHUB_SHA" | gzip -1 > evidence-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evidence-ec2-release
+          path: evidence-image.tar.gz
+          retention-days: 2
+          compression-level: 0
