@@ -186,7 +186,7 @@
         .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 
         /* ─── Table ─── */
-        .report-table-scroll { max-width: 100%; overflow-x: auto; }
+        .report-table-scroll { width: 100%; min-width: 0; max-width: 100%; overflow-x: auto; }
         .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
         .data-table th {
             text-align: left;
@@ -284,7 +284,14 @@
         .source-item span { margin-top: 5px; color: var(--text-muted); font: 10px ui-monospace, monospace; }
         .source-item small { margin-top: 5px; color: var(--text-muted); font-size: 10px; line-height: 1.45; }
         .shared-view-note { max-width: 900px; margin: 18px auto -18px; padding: 10px 14px; border: 1px solid var(--border); background: var(--bg); color: var(--text-muted); font: 11px ui-monospace, monospace; }
-        @media (max-width: 700px) { .source-register { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media screen and (max-width: 700px) {
+            .report-wrapper { width: 100%; padding: 24px 16px; }
+            .report-header { padding: 24px; margin-bottom: 24px; }
+            .health-score-badge { position: static; width: auto; height: auto; padding: 8px; margin-bottom: 12px; align-items: flex-start; }
+            .stats-grid, .source-register { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .card, .section { min-width: 0; max-width: 100%; }
+            .stat-card { padding: 12px; overflow-wrap: anywhere; }
+        }
     </style>
 </head>
 <body>
