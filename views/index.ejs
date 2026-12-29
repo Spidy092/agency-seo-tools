@@ -19,6 +19,7 @@
     <link rel="stylesheet" href="/public/css/tasks.css">
     <link rel="stylesheet" href="/public/css/sitemap.css">
     <link rel="stylesheet" href="/public/css/autopilot.css">
+    <link rel="stylesheet" href="/public/css/theme.css">
     <link rel="stylesheet" href="/public/css/evidence-desk.css">
 
     <% if (initialPage !== 'dashboard') { %>
@@ -269,16 +270,16 @@
 
             <!-- Social Poster Pages (Iframed to preserve Tailwind styles) -->
             <div class="page" id="page-social-upload" style="padding: 0; min-height: calc(100vh - 60px);">
-                <iframe id="iframe-social-upload" src="" data-src="/social/posts/upload" style="width: 100%; height: calc(100vh - 60px); border: none;"></iframe>
+                <iframe id="iframe-social-upload" title="Upload a social post" <% if (initialPage === "social-upload") { %>src="/social/posts/upload"<% } %> data-src="/social/posts/upload" style="width: 100%; height: calc(100vh - 60px); border: none;"></iframe>
             </div>
             <div class="page" id="page-social-schedule" style="padding: 0; min-height: calc(100vh - 60px);">
-                <iframe id="iframe-social-schedule" src="" data-src="/social/posts/schedule" style="width: 100%; height: calc(100vh - 60px); border: none;"></iframe>
+                <iframe id="iframe-social-schedule" title="Social publishing schedule" <% if (initialPage === "social-schedule") { %>src="/social/posts/schedule"<% } %> data-src="/social/posts/schedule" style="width: 100%; height: calc(100vh - 60px); border: none;"></iframe>
             </div>
             <div class="page" id="page-social-platforms" style="padding: 0; min-height: calc(100vh - 60px);">
-                <iframe id="iframe-social-platforms" src="" data-src="/social/platforms" style="width: 100%; height: calc(100vh - 60px); border: none;"></iframe>
+                <iframe id="iframe-social-platforms" title="Social platform connections" <% if (initialPage === "social-platforms") { %>src="/social/platforms"<% } %> data-src="/social/platforms" style="width: 100%; height: calc(100vh - 60px); border: none;"></iframe>
             </div>
             <div class="page" id="page-social-analytics" style="padding: 0; min-height: calc(100vh - 60px);">
-                <iframe id="iframe-social-analytics" src="" data-src="/social/analytics" style="width: 100%; height: calc(100vh - 60px); border: none;"></iframe>
+                <iframe id="iframe-social-analytics" title="Social analytics" <% if (initialPage === "social-analytics") { %>src="/social/analytics"<% } %> data-src="/social/analytics" style="width: 100%; height: calc(100vh - 60px); border: none;"></iframe>
             </div>
 
             <!-- ─── SEO Tasks Page ─── -->

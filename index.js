@@ -102,7 +102,7 @@ async function main() {
     // ─── 5. Dashboard + onboarding + health routes (live here, not in /routes) ───
     const frontendRoutes = [
         '/', '/dashboard', '/clients', '/project-dashboard', '/autopilot', '/research', '/competitors',
-        '/analysis', '/tracking', '/gsc', '/seo-performance', '/search-visibility',
+        '/analysis', '/clustering', '/tracking', '/gsc', '/seo-performance', '/search-visibility',
         '/alerts', '/onpage', '/page-optimization', '/page-speed', '/technical',
         '/humanizer', '/content-brief', '/reports', '/tasks', '/agency-settings',
         '/agency-members', '/social-upload', '/social-schedule', '/social-platforms',

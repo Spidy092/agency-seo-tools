@@ -4,27 +4,26 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><%= report.meta.title %></title>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
         :root {
-            --brand: #b7552c;
-            --brand-light: #f4e6df;
+            --brand: #00675f;
+            --brand-light: #dcefeb;
             --green: #28704d;
             --green-light: #e8f1eb;
             --red: #a43d35;
             --red-light: #f6e5e3;
             --orange: #966617;
             --orange-light: #f6eedb;
-            --text: #1d2420;
-            --text-muted: #66706a;
-            --border: #d9ddd5;
-            --bg: #f6f5f0;
+            --text: #172633;
+            --text-muted: #465969;
+            --border: #d3dde4;
+            --bg: #f2f5f7;
         }
 
         * { box-sizing: border-box; margin: 0; padding: 0; }
 
         body {
-            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
             color: var(--text);
             background: white;
             font-size: 14px;
@@ -187,6 +186,7 @@
         .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 
         /* ─── Table ─── */
+        .report-table-scroll { max-width: 100%; overflow-x: auto; }
         .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
         .data-table th {
             text-align: left;
@@ -274,16 +274,16 @@
             color: var(--text-muted);
         }
 
-        .report-header { background: #1d2420; border-radius: 10px; }
+        .report-header { background: #172633; border-radius: 10px; }
         .report-header::before, .report-header::after { display: none; }
         .health-score-badge { border-radius: 6px; }
         .source-register { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); border: 1px solid var(--border); margin-bottom: 32px; }
         .source-item { min-width: 0; padding: 14px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--bg); }
         .source-item strong, .source-item span, .source-item small { display: block; }
         .source-item strong { font-size: 11px; }
-        .source-item span { margin-top: 5px; color: var(--text-muted); font: 10px 'IBM Plex Mono', monospace; }
+        .source-item span { margin-top: 5px; color: var(--text-muted); font: 10px ui-monospace, monospace; }
         .source-item small { margin-top: 5px; color: var(--text-muted); font-size: 10px; line-height: 1.45; }
-        .shared-view-note { max-width: 900px; margin: 18px auto -18px; padding: 10px 14px; border: 1px solid var(--border); background: var(--bg); color: var(--text-muted); font: 11px 'IBM Plex Mono', monospace; }
+        .shared-view-note { max-width: 900px; margin: 18px auto -18px; padding: 10px 14px; border: 1px solid var(--border); background: var(--bg); color: var(--text-muted); font: 11px ui-monospace, monospace; }
         @media (max-width: 700px) { .source-register { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     </style>
 </head>
@@ -400,7 +400,7 @@
             <div class="card">
                 <div class="card-title">Projects Included</div>
                 <% if (report.data.projects && report.data.projects.length > 0) { %>
-                <table class="data-table">
+                <div class="report-table-scroll" tabindex="0" role="region" aria-label="Report table"><table class="data-table">
                     <thead><tr><th>Project</th><th>Type</th><th>Keywords</th></tr></thead>
                     <tbody>
                     <% report.data.projects.forEach(project => { %>
@@ -411,7 +411,7 @@
                         </tr>
                     <% }) %>
                     </tbody>
-                </table>
+                </table></div>
                 <% } else { %>
                 <p style="color: var(--text-muted); font-size: 13px;">No client projects found for this report.</p>
                 <% } %>
@@ -441,14 +441,14 @@
             </div>
             <% const psMetrics = [ps.metrics?.lcp, ps.metrics?.cls, ps.metrics?.fcp, ps.metrics?.speedIndex, ps.metrics?.tbt, ps.metrics?.avgLoad].filter(Boolean); %>
             <% if (psMetrics.length) { %>
-            <table class="data-table">
+            <div class="report-table-scroll" tabindex="0" role="region" aria-label="Report table"><table class="data-table">
                 <thead><tr><th>Metric</th><th>Value</th><th>Score</th></tr></thead>
                 <tbody>
                 <% psMetrics.slice(0, 6).forEach(metric => { %>
                     <tr><td><%= metric.title %></td><td><%= metric.displayValue || '—' %></td><td><%= metric.score || '—' %></td></tr>
                 <% }) %>
                 </tbody>
-            </table>
+            </table></div>
             <% } %>
         </div>
         <% if (ps.source === 'google-pagespeed-insights') { %>
@@ -520,7 +520,7 @@
             <div class="card">
                 <div class="card-title" style="color: var(--green);">Biggest Gains</div>
                 <% if (report.data.biggestGains && report.data.biggestGains.length > 0) { %>
-                <table class="data-table">
+                <div class="report-table-scroll" tabindex="0" role="region" aria-label="Report table"><table class="data-table">
                     <thead><tr><th>Keyword</th><th>Old</th><th>New</th><th>Change</th></tr></thead>
                     <tbody>
                     <% report.data.biggestGains.forEach(k => { %>
@@ -532,7 +532,7 @@
                         </tr>
                     <% }) %>
                     </tbody>
-                </table>
+                </table></div>
                 <% } else { %>
                 <p style="color: var(--text-muted); font-size: 13px; padding: 12px 0;">No ranking improvements recorded yet. Rankings improve as we build authority.</p>
                 <% } %>
@@ -540,7 +540,7 @@
             <div class="card">
                 <div class="card-title" style="color: var(--red);">Notable Drops</div>
                 <% if (report.data.biggestDrops && report.data.biggestDrops.length > 0) { %>
-                <table class="data-table">
+                <div class="report-table-scroll" tabindex="0" role="region" aria-label="Report table"><table class="data-table">
                     <thead><tr><th>Keyword</th><th>Old</th><th>New</th><th>Change</th></tr></thead>
                     <tbody>
                     <% report.data.biggestDrops.forEach(k => { %>
@@ -552,7 +552,7 @@
                         </tr>
                     <% }) %>
                     </tbody>
-                </table>
+                </table></div>
                 <% } else { %>
                 <p style="color: var(--text-muted); font-size: 13px; padding: 12px 0;">No notable drops were recorded in this period.</p>
                 <% } %>
@@ -565,7 +565,7 @@
     <div class="section">
         <div class="section-title">Current Rankings (Top 20)</div>
         <div class="card" style="padding: 0; overflow: hidden;">
-            <table class="data-table">
+            <div class="report-table-scroll" tabindex="0" role="region" aria-label="Report table"><table class="data-table">
                 <thead>
                     <tr>
                         <th>#</th>
@@ -592,7 +592,7 @@
                     </tr>
                 <% }) %>
                 </tbody>
-            </table>
+            </table></div>
         </div>
     </div>
     <% } %>
@@ -609,7 +609,7 @@
         </div>
         <% } %>
         <div class="card" style="padding: 0; overflow: hidden;">
-            <table class="data-table">
+            <div class="report-table-scroll" tabindex="0" role="region" aria-label="Report table"><table class="data-table">
                 <thead>
                     <tr>
                         <th>Competitor Domain</th>
@@ -633,7 +633,7 @@
                     </tr>
                 <% }) %>
                 </tbody>
-            </table>
+            </table></div>
         </div>
     </div>
     <% } %>
@@ -651,21 +651,21 @@
             <div class="card">
                 <div class="card-title">Quick-Win Keywords</div>
                 <% if (report.data.gsc.quickWinKeywords && report.data.gsc.quickWinKeywords.length) { %>
-                <table class="data-table"><thead><tr><th>Query</th><th>Pos</th><th>Impr.</th></tr></thead><tbody>
+                <div class="report-table-scroll" tabindex="0" role="region" aria-label="Report table"><table class="data-table"><thead><tr><th>Query</th><th>Pos</th><th>Impr.</th></tr></thead><tbody>
                 <% report.data.gsc.quickWinKeywords.slice(0, 8).forEach(row => { %>
                     <tr><td><strong><%= row.query %></strong></td><td>#<%= Number(row.position).toFixed(1) %></td><td><%= Number(row.impressions || 0).toLocaleString() %></td></tr>
                 <% }) %>
-                </tbody></table>
+                </tbody></table></div>
                 <% } else { %><p style="color: var(--text-muted); font-size: 13px;">No quick-win keywords synced.</p><% } %>
             </div>
             <div class="card">
                 <div class="card-title">Low CTR Pages</div>
                 <% if (report.data.gsc.lowCtrPages && report.data.gsc.lowCtrPages.length) { %>
-                <table class="data-table"><thead><tr><th>Page</th><th>CTR</th><th>Impr.</th></tr></thead><tbody>
+                <div class="report-table-scroll" tabindex="0" role="region" aria-label="Report table"><table class="data-table"><thead><tr><th>Page</th><th>CTR</th><th>Impr.</th></tr></thead><tbody>
                 <% report.data.gsc.lowCtrPages.slice(0, 8).forEach(row => { %>
                     <tr><td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><%= (row.page || '').replace(/^https?:\/\//, '') %></td><td><%= (Number(row.ctr || 0) * 100).toFixed(1) %>%</td><td><%= Number(row.impressions || 0).toLocaleString() %></td></tr>
                 <% }) %>
-                </tbody></table>
+                </tbody></table></div>
                 <% } else { %><p style="color: var(--text-muted); font-size: 13px;">No low-CTR pages synced.</p><% } %>
             </div>
         </div>
@@ -676,7 +676,7 @@
         <div class="section-title">Search Visibility Actions</div>
         <div class="card">
             <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 12px;">URL inspection, sitemap submission, and discovery notifications help search engines discover and evaluate important URLs. They do not guarantee immediate crawling, indexing, or ranking.</p>
-            <table class="data-table"><thead><tr><th>Action</th><th>Status</th><th>URL</th><th>Recommendation</th></tr></thead><tbody>
+            <div class="report-table-scroll" tabindex="0" role="region" aria-label="Report table"><table class="data-table"><thead><tr><th>Action</th><th>Status</th><th>URL</th><th>Recommendation</th></tr></thead><tbody>
             <% report.data.searchVisibility.slice(0, 10).forEach(row => { const recs = Array.isArray(row.recommendations) ? row.recommendations : []; %>
                 <tr>
                     <td><strong><%= row.provider %></strong><br><span style="color:var(--text-muted);font-size:12px;"><%= row.action_type %></span></td>
@@ -685,7 +685,7 @@
                     <td><%= recs[0] || row.error_message || 'Monitor later in Search Console.' %></td>
                 </tr>
             <% }) %>
-            </tbody></table>
+            </tbody></table></div>
         </div>
     </div>
     <% } %>
@@ -695,7 +695,7 @@
     <div class="section">
         <div class="section-title">Page Optimization Reports</div>
         <div class="card" style="padding: 0; overflow: hidden;">
-            <table class="data-table">
+            <div class="report-table-scroll" tabindex="0" role="region" aria-label="Report table"><table class="data-table">
                 <thead><tr><th>URL / Keyword</th><th>My Score</th><th>Competitor Avg</th><th>Date</th></tr></thead>
                 <tbody>
                 <% report.data.pageOptimizations.slice(0, 8).forEach(item => { %>
@@ -707,7 +707,7 @@
                     </tr>
                 <% }) %>
                 </tbody>
-            </table>
+            </table></div>
         </div>
     </div>
     <% } %>

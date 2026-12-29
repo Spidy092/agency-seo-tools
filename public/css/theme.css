@@ -1,0 +1,78 @@
+:root {
+    --ed-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --ed-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    --ed-on-accent: #fff;
+    --ed-accent-rgb: 0, 103, 95;
+    --ed-accent-soft: #dcefeb;
+    --ed-canvas: #f2f5f7;
+    --ed-surface: #ffffff;
+    --ed-ink: #172633;
+    --ed-muted: #465969;
+    --ed-line: #d3dde4;
+    --ed-line-strong: #8b9ba8;
+    --ed-copper: #00675f;
+    --ed-copper-dark: #004e48;
+    --ed-green: #28704d;
+    --ed-green-soft: #e8f1eb;
+    --ed-amber: #966617;
+    --ed-amber-soft: #f6eedb;
+    --ed-red: #a43d35;
+    --ed-blue-muted: #e8eeeb;
+    --ed-sidebar: 240px;
+    --ed-radius: 10px;
+    --ed-radius-sm: 6px;
+    --ed-shadow: 0 10px 25px rgba(29, 36, 32, 0.06);
+    --primary: var(--ed-copper);
+    --primary-dark: var(--ed-copper-dark);
+    --secondary: var(--ed-green);
+    --warning: var(--ed-amber);
+    --danger: var(--ed-red);
+    --info: #5e7467;
+    --dark: var(--ed-ink);
+    --light: var(--ed-canvas);
+    --gray: var(--ed-muted);
+    --gray-light: var(--ed-line);
+    --sidebar-width: var(--ed-sidebar);
+    --sidebar-bg: var(--ed-surface);
+    --sidebar-text: var(--ed-ink);
+    --sidebar-text-muted: var(--ed-muted);
+    --sidebar-border: var(--ed-line);
+    --sidebar-hover: #eaf1f4;
+    --bg-body: var(--ed-canvas);
+    --bg-card: var(--ed-surface);
+    --bg-input: var(--ed-surface);
+    --text-primary: var(--ed-ink);
+    --text-secondary: var(--ed-muted);
+    --border-color: var(--ed-line);
+    --card-shadow: none;
+    --border-radius: var(--ed-radius);
+    --border-radius-sm: var(--ed-radius-sm);
+    --glass-bg: var(--ed-surface);
+    --glass-border: var(--ed-line);
+    --glass-blur: none;
+}
+
+[data-theme="dark"] {
+    --ed-on-accent: #102c29;
+    --ed-accent-rgb: 118, 216, 201;
+    --ed-accent-soft: #204743;
+    --ed-canvas: #151f29;
+    --ed-surface: #202e3a;
+    --ed-ink: #f0f5fa;
+    --ed-muted: #bdcbd7;
+    --ed-line: #465149;
+    --ed-line-strong: #5c6960;
+    --ed-copper: #76d8c9;
+    --ed-copper-dark: #b3f0e6;
+    --ed-green: #78c096;
+    --ed-green-soft: #234132;
+    --ed-amber: #e0b261;
+    --ed-amber-soft: #483a20;
+    --ed-red: #ed8a80;
+    --ed-blue-muted: #35463d;
+    --sidebar-hover: #354039;
+}
+
+html { background: var(--ed-canvas); color-scheme: light; }
+
+html[data-theme="dark"] { color-scheme: dark; }

@@ -3,9 +3,9 @@
 
 :root {
     /* Vibrant, Modern Colors */
-    --primary: var(--ed-copper, #B7552C);
+    --primary: var(--ed-copper, #00675f);
     /* Legacy Indigo 600 → mapped to Evidence copper fallback */
-    --primary-dark: var(--ed-copper-dark, #8F3D20);
+    --primary-dark: var(--ed-copper-dark, #004e48);
     /* Legacy Indigo 700 → mapped to copper dark */
     --primary-light: #818cf8;
     /* Indigo 400 */
@@ -204,7 +204,7 @@
 }
 
 body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: var(--ed-font, system-ui);
     background: var(--light);
     color: var(--dark);
     display: flex;
@@ -571,7 +571,7 @@ body {
     align-items: center;
     justify-content: center;
     background: #f1f5f9;
-    color: var(--ed-copper, #B7552C);
+    color: var(--ed-copper, #00675f);
     font-size: 0.9rem;
     flex-shrink: 0;
 }
@@ -1943,7 +1943,7 @@ body {
 
 .form-group input:focus,
 .form-group select:focus {
-    outline: 0; border-color: var(--ed-copper, var(--primary)); box-shadow: 0 0 0 3px rgba(183,85,44,0.12);
+    outline: 0; border-color: var(--ed-copper, var(--primary)); box-shadow: 0 0 0 3px rgba(var(--ed-accent-rgb), 0.12);
 }
 
 .form-row {
@@ -2219,7 +2219,7 @@ body {
     left: 0;
     width: 4px;
     height: 100%;
-    background: var(--ed-copper, #B7552C);
+    background: var(--ed-copper, #00675f);
 }
 
 .ai-header {
@@ -2241,7 +2241,7 @@ body {
 }
 
 .ai-title i {
-    color: var(--ed-copper, #B7552C);
+    color: var(--ed-copper, #00675f);
     font-size: 1.5rem;
 }
 
@@ -2255,7 +2255,7 @@ body {
 }
 
 .ai-score-badge span {
-    color: var(--ed-copper, #B7552C);
+    color: var(--ed-copper, #00675f);
     font-size: 1.1rem;
 }
 
@@ -2296,7 +2296,7 @@ body {
 }
 
 .ai-summary strong {
-    color: var(--ed-copper, #B7552C);
+    color: var(--ed-copper, #00675f);
     display: block;
     margin-bottom: 5px;
 }
@@ -2879,7 +2879,7 @@ body {
 }
 
 .toast-info {
-    background: var(--ed-copper, #B7552C);
+    background: var(--ed-copper, #00675f);
 }
 
 .toast i {
@@ -4108,7 +4108,7 @@ body {
 }
 
 .form-group textarea:focus {
-    outline: 0; border-color: var(--ed-copper, var(--primary)); box-shadow: 0 0 0 3px rgba(183,85,44,0.12);
+    outline: 0; border-color: var(--ed-copper, var(--primary)); box-shadow: 0 0 0 3px rgba(var(--ed-accent-rgb), 0.12);
 }
 
 .client-card {
@@ -4430,7 +4430,7 @@ body {
 }
 
 .metric-bar .bar-mine {
-    background: var(--ed-copper, var(--primary, #B7552C));
+    background: var(--ed-copper, var(--primary, #00675f));
 }
 
 .metric-bar .bar-comp {
