@@ -12,7 +12,8 @@ if [ ! -f runtime.env ]; then
     printf 'NODE_ENV=production\nPORT=8080\nAPP_URL=https://dm.swaragh.org.in\nWORKER_ENABLED=false\n'
   } >runtime.env
 fi
-source runtime.env
+POSTGRES_PASSWORD=$(sed -n 's/^POSTGRES_PASSWORD=//p' runtime.env)
+: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in runtime.env}"
 image=${1:?Release image required}
 sudo docker network inspect evidence >/dev/null 2>&1 || sudo docker network create evidence
 sudo docker container inspect evidence-db >/dev/null 2>&1 || sudo docker run -d --name evidence-db --restart unless-stopped --network evidence -v evidence-pg:/var/lib/postgresql/data -e POSTGRES_USER=evidence -e POSTGRES_DB=evidence -e "POSTGRES_PASSWORD=$POSTGRES_PASSWORD" postgres:16-alpine
