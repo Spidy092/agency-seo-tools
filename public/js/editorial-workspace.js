@@ -97,7 +97,13 @@
     });
     window.addEventListener('workspace-context-selected', loadBriefs);
     document.addEventListener('DOMContentLoaded', loadBriefs);
+    function updateSourceCount() {
+        const count = source.value.match(/\S+/gu)?.length || 0;
+        element('sourceWordCount').textContent = count === 1 ? '1 word' : count + ' words';
+    }
+    updateSourceCount();
     source.addEventListener('input', () => {
+        updateSourceCount();
         element('humanizerAiConsent').checked = false;
         resetReview();
     });
@@ -136,7 +142,7 @@
             ? 'Editorial review recorded for this version.'
             : data.findings?.length
                 ? 'Review the differences before recording your review.'
-                : 'No changes detected in the checked numbers, links, quotations or qualifiers.');
+                : 'No differences found in the checked items. Verify the meaning and attribution against the source.');
         if (data.reviewId) {
             confirmed.checked = false;
             loadHumanizerHistory();

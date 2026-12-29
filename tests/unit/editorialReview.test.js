@@ -25,3 +25,11 @@ describe('editorial factual difference fixtures', () => {
         expect(editorialInstructions).toContain('Preserve names, dates, numbers');
     });
 });
+
+it.each([
+    ['Delivery takes 3 days.', 'Delivery takes 3 weeks.', 'numbers'],
+    ['Sales increased by 12%.', 'Sales decreased by 12%.', 'directions'],
+    ['A costs $20. B costs $50.', 'A costs $50. B costs $20.', 'number order'],
+])('flags a possible claim change in %s', (before, after, type) => {
+    expect(compareEditorialDrafts(before, after).some(item => item.type === type)).toBe(true);
+});

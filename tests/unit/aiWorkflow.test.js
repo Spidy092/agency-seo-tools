@@ -43,12 +43,22 @@ describe('editorial AI routing and accounting', () => {
         expect(transport).toHaveBeenCalledTimes(2);
     });
 
-    it('preserves the source HTML during a provider outage without an audit call', async () => {
+    it.each([
+        ['<p>Fixture with <a href="https://example.test/">one citation</a> and 25 kg.</p>', true],
+        ['The report said “We utilize 25 kg.”\nDelivery takes 3 days.', false],
+    ])('sends the editorial skill and preserves the source on outage for %s', async (text, preserveHtml) => {
         const transport = vi.fn(async () => new globalThis.Response('unavailable', { status: 503 }));
         vi.stubGlobal('fetch', transport);
         const { humanizeContent } = require('../../src/services/humanizerService');
-        const text = '<p>Fixture with <a href="https://example.test/">one citation</a> and 25 kg.</p>';
-        const result = await humanizeContent({ text, preserveHtml: true });
+        const result = await humanizeContent({ text, preserveHtml });
+        for (const [, options] of transport.mock.calls) {
+            const system = JSON.parse(options.body).messages.find(message => message.role === 'system');
+            expect(system.content).toContain('Copy direct quotations exactly');
+            expect(system.content).toContain('Match each amount to its subject');
+            expect(system.content).not.toMatch(/burstiness|Cut ALL em dashes|NEVER use these/);
+        }
+        expect(result.summary).toContain('unavailable');
+        expect(result.changes || []).toEqual([]);
         expect(result.refinedText).toBe(text);
         expect(result.localFallback).toBe(true);
         expect(result.aiUsage.unknownCostAttempts).toBe(2);

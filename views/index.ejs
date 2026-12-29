@@ -105,8 +105,8 @@
                     <li><button type="button" class="nav-item" data-page="project-dashboard"><i class="fas fa-layer-group" aria-hidden="true"></i><span>Project dashboard</span></button></li>
                 </ul>
             </li>
-            <li class="nav-group collapsed" data-default="collapsed">
-                <button type="button" class="nav-group-header" data-group="work" aria-expanded="false" aria-controls="nav-group-work"><span class="nav-group-label">Core work</span><i class="fas fa-chevron-down nav-group-arrow" aria-hidden="true"></i></button>
+            <li class="nav-group<%= initialPage === 'humanizer' ? '' : ' collapsed' %>" data-default="collapsed">
+                <button type="button" class="nav-group-header" data-group="work" aria-expanded="<%= initialPage === 'humanizer' %>" aria-controls="nav-group-work"><span class="nav-group-label">Core work</span><i class="fas fa-chevron-down nav-group-arrow" aria-hidden="true"></i></button>
                 <ul class="nav-group-items" id="nav-group-work">
                     <li><button type="button" class="nav-item" data-page="research"><i class="fas fa-search" aria-hidden="true"></i><span>Keyword research</span></button></li>
                     <li><button type="button" class="nav-item" data-page="tracking"><i class="fas fa-chart-bar" aria-hidden="true"></i><span>Rank tracking</span></button></li>
@@ -193,7 +193,7 @@
                     <nav class="breadcrumbs" id="breadcrumbs">
                         <span class="breadcrumb-item"><i class="fas fa-home"></i></span>
                     </nav>
-                    <h1 id="pageTitle" tabindex="-1"><%= initialPage === 'dashboard' ? 'Dashboard' : initialPage.replaceAll('-', ' ').replace(/^./, char => char.toUpperCase()) %></h1>
+                    <h1 id="pageTitle" tabindex="-1"><%= initialPage === 'humanizer' ? 'Content Humanizer' : initialPage === 'dashboard' ? 'Dashboard' : initialPage.replaceAll('-', ' ').replace(/^./, char => char.toUpperCase()) %></h1>
                 </div>
             </div>
             

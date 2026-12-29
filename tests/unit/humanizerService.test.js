@@ -71,7 +71,8 @@ describe('humanizerService', () => {
 
         expect(mockResilientLlmRequest).toHaveBeenCalled();
         const callArgs = mockResilientLlmRequest.mock.calls[0][0];
-        expect(callArgs.systemPrompt).toContain('Here is my custom writing style');
-        expect(callArgs.systemPrompt).toContain('I use lots of short sentences');
+        expect(callArgs.systemPrompt).not.toContain('Here is my custom writing style');
+        expect(callArgs.prompt).toContain('Here is my custom writing style');
+        expect(callArgs.prompt).toContain('I use lots of short sentences');
     });
 });
