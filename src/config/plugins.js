@@ -181,9 +181,11 @@ function registerErrorHandlers(fastify) {
         );
     });
 
-    fastify.addHook('onSend', async (_request, reply, payload) => {
+    fastify.addHook('onSend', async (request, reply, payload) => {
         reply.header('X-Content-Type-Options', 'nosniff');
-        reply.header('X-Frame-Options', 'DENY');
+        const path = request.url.split('?')[0];
+        const embeddedPage = ['/social/posts/upload', '/social/posts/schedule', '/social/platforms', '/social/analytics'].includes(path);
+        reply.header('X-Frame-Options', embeddedPage ? 'SAMEORIGIN' : 'DENY');
         reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
         reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
         if (process.env.NODE_ENV === 'production') {
@@ -203,16 +205,15 @@ function FALLBACK_404_HTML(urlPath) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>404 — Page Not Found</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: 'Inter', sans-serif; background: #0f1117; color: #e2e8f0; display: flex; align-items: center; justify-content: center; min-height: 100vh; text-align: center; }
+    body { font-family: system-ui, sans-serif; background: #f2f5f7; color: #172633; display: flex; align-items: center; justify-content: center; min-height: 100vh; text-align: center; }
     .container { max-width: 480px; padding: 40px 24px; }
-    .code { font-size: 7rem; font-weight: 700; color: #6366f1; line-height: 1; margin-bottom: 16px; }
+    .code { font-size: 7rem; font-weight: 700; color: #00675f; line-height: 1; margin-bottom: 16px; }
     h1 { font-size: 1.6rem; font-weight: 600; margin-bottom: 12px; }
-    p { color: #94a3b8; margin-bottom: 32px; line-height: 1.6; }
-    a { display: inline-block; padding: 12px 28px; background: #6366f1; color: #fff; border-radius: 8px; text-decoration: none; font-weight: 600; }
-    a:hover { background: #4f46e5; }
+    p { color: #465969; margin-bottom: 32px; line-height: 1.6; }
+    a { display: inline-block; padding: 12px 28px; background: #00675f; color: #fff; border-radius: 8px; text-decoration: none; font-weight: 600; }
+    a:hover { background: #004e48; }
   </style>
 </head>
 <body>

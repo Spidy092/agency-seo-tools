@@ -1,7 +1,7 @@
 /* ─── Social Pages - Consistent with Main App ─── */
 :root {
-    --primary: var(--ed-copper, #B7552C);
-    --primary-dark: var(--ed-copper-dark, #8F3D20);
+    --primary: var(--ed-copper, #00675f);
+    --primary-dark: var(--ed-copper-dark, #004e48);
     --secondary: var(--ed-green, #28704D);
     --warning: var(--ed-amber, #966617);
     --danger: var(--ed-red, #A43D35);
@@ -12,12 +12,12 @@
 }
 
 body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: var(--ed-font);
 }
 
 /* Cards */
 .social-card {
-    background: white;
+    background: var(--ed-surface);
     border-radius: 12px;
     box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
     border: 1px solid var(--gray-light);
@@ -26,7 +26,7 @@ body {
 /* Buttons matching main app */
 .btn-primary {
     background: var(--primary);
-    color: white;
+    color: var(--ed-on-accent);
     padding: 10px 20px;
     border-radius: 8px;
     font-weight: 500;

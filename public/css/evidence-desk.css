@@ -1,79 +1,4 @@
 /* Evidence Desk visual system. Loaded last so every legacy module inherits the same shell. */
-:root {
-    --ed-font: system-ui, -apple-system, "Segoe UI", sans-serif;
-    --ed-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
-    --ed-on-accent: #fff;
-    --ed-canvas: #f2f5f7;
-    --ed-surface: #ffffff;
-    --ed-ink: #172633;
-    --ed-muted: #465969;
-    --ed-line: #d3dde4;
-    --ed-line-strong: #8b9ba8;
-    --ed-copper: #00675f;
-    --ed-copper-dark: #004e48;
-    --ed-green: #28704d;
-    --ed-green-soft: #e8f1eb;
-    --ed-amber: #966617;
-    --ed-amber-soft: #f6eedb;
-    --ed-red: #a43d35;
-    --ed-blue-muted: #e8eeeb;
-    --ed-sidebar: 240px;
-    --ed-radius: 10px;
-    --ed-radius-sm: 6px;
-    --ed-shadow: 0 10px 25px rgba(29, 36, 32, 0.06);
-    --primary: var(--ed-copper);
-    --primary-dark: var(--ed-copper-dark);
-    --secondary: var(--ed-green);
-    --warning: var(--ed-amber);
-    --danger: var(--ed-red);
-    --info: #5e7467;
-    --dark: var(--ed-ink);
-    --light: var(--ed-canvas);
-    --gray: var(--ed-muted);
-    --gray-light: var(--ed-line);
-    --sidebar-width: var(--ed-sidebar);
-    --sidebar-bg: var(--ed-surface);
-    --sidebar-text: var(--ed-ink);
-    --sidebar-text-muted: var(--ed-muted);
-    --sidebar-border: var(--ed-line);
-    --sidebar-hover: #eaf1f4;
-    --bg-body: var(--ed-canvas);
-    --bg-card: var(--ed-surface);
-    --bg-input: var(--ed-surface);
-    --text-primary: var(--ed-ink);
-    --text-secondary: var(--ed-muted);
-    --border-color: var(--ed-line);
-    --card-shadow: none;
-    --border-radius: var(--ed-radius);
-    --border-radius-sm: var(--ed-radius-sm);
-    --glass-bg: var(--ed-surface);
-    --glass-border: var(--ed-line);
-    --glass-blur: none;
-}
-
-[data-theme="dark"] {
-    --ed-on-accent: #102c29;
-    --ed-canvas: #151f29;
-    --ed-surface: #202e3a;
-    --ed-ink: #f0f5fa;
-    --ed-muted: #bdcbd7;
-    --ed-line: #465149;
-    --ed-line-strong: #5c6960;
-    --ed-copper: #76d8c9;
-    --ed-copper-dark: #b3f0e6;
-    --ed-green: #78c096;
-    --ed-green-soft: #234132;
-    --ed-amber: #e0b261;
-    --ed-amber-soft: #483a20;
-    --ed-red: #ed8a80;
-    --ed-blue-muted: #35463d;
-    --sidebar-hover: #354039;
-}
-
-html { background: var(--ed-canvas); color-scheme: light; }
-
-html[data-theme="dark"] { color-scheme: dark; }
-
 /* Skip link */
 .skip-link {
     position: absolute;
@@ -90,14 +15,14 @@ html[data-theme="dark"] { color-scheme: dark; }
     height: auto;
     padding: 10px 14px;
     background: var(--ed-copper);
-    color: #fff;
+    color: var(--ed-on-accent);
     border-radius: 6px;
     z-index: 80;
     font: 800 11px var(--ed-mono);
     letter-spacing: 0.04em;
     text-transform: uppercase;
     text-decoration: none;
-    outline: 3px solid rgba(0, 103, 95, 0.3);
+    outline: 3px solid rgba(var(--ed-accent-rgb), 0.3);
     outline-offset: 2px;
 }
 
@@ -127,7 +52,7 @@ body {
 
 button, input, select, textarea { font: inherit; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
-    outline: 3px solid rgba(0, 103, 95, 0.3);
+    outline: 3px solid rgba(var(--ed-accent-rgb), 0.3);
     outline-offset: 2px;
 }
 
@@ -173,12 +98,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     border-color: var(--ed-line-strong);
 }
 .ed-workspace-switcher:focus-visible {
-    outline: 3px solid rgba(0, 103, 95, 0.3);
+    outline: 3px solid rgba(var(--ed-accent-rgb), 0.3);
     outline-offset: 2px;
 }
 .ed-workspace-switcher[aria-expanded="true"] {
     border-color: var(--ed-copper);
-    box-shadow: 0 0 0 2px rgba(0, 103, 95, 0.15);
+    box-shadow: 0 0 0 2px rgba(var(--ed-accent-rgb), 0.15);
 }
 .ed-workspace-switcher > span:nth-child(2) {
     min-width: 0;
@@ -281,7 +206,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     background: var(--sidebar-hover, #eaf1f4);
 }
 .ed-ws-item.active {
-    background: rgba(0, 103, 95, 0.08);
+    background: rgba(var(--ed-accent-rgb), 0.08);
     color: var(--ed-copper);
 }
 .ed-ws-icon {
@@ -291,7 +216,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 103, 95, 0.1);
+    background: rgba(var(--ed-accent-rgb), 0.1);
     color: var(--ed-copper);
     font-size: 11px;
     flex-shrink: 0;
@@ -353,7 +278,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 .ed-ws-add-btn:hover {
-    background: rgba(0, 103, 95, 0.08);
+    background: rgba(var(--ed-accent-rgb), 0.08);
     border-color: var(--ed-copper);
 }
 .ed-ws-search-wrap {
@@ -456,7 +381,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     text-align: left;
     appearance: none;
 }
-.nav-group-header:focus-visible { outline: 3px solid rgba(0, 103, 95, 0.3); outline-offset: 2px; }
+.nav-group-header:focus-visible { outline: 3px solid rgba(var(--ed-accent-rgb), 0.3); outline-offset: 2px; }
 .nav-group-label { color: var(--ed-muted); font: 800 10px var(--ed-mono); letter-spacing: 0.13em; text-transform: uppercase; }
 .nav-group-arrow { color: var(--ed-muted); font-size: 9px; transition: transform 180ms ease; }
 .nav-item {
@@ -477,7 +402,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     appearance: none;
     transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
-.nav-item:focus-visible { outline: 3px solid rgba(0, 103, 95, 0.3); outline-offset: 1px; }
+.nav-item:focus-visible { outline: 3px solid rgba(var(--ed-accent-rgb), 0.3); outline-offset: 1px; }
 .nav-item:hover { background: var(--sidebar-hover); color: var(--ed-ink); }
 .nav-item.active { background: #dcefeb; color: var(--ed-copper-dark); font-weight: 700; }
 [data-theme="dark"] .nav-item.active { background: #204743; color: #a9eee3; }
@@ -505,7 +430,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     display: flex; align-items: center; gap: 8px; cursor: pointer; font: inherit; text-align: left; appearance: none;
 }
 .search-bar-container:hover { border-color: var(--ed-line-strong); box-shadow: none; }
-.search-bar-container:focus-visible { outline: 3px solid rgba(0, 103, 95, 0.3); outline-offset: 2px; }
+.search-bar-container:focus-visible { outline: 3px solid rgba(var(--ed-accent-rgb), 0.3); outline-offset: 2px; }
 .search-hint { color: var(--ed-muted); font-size: 11px; }
 .search-icon { color: var(--ed-muted); font-size: 11px; }
 .search-bar-container kbd, .command-palette-trigger kbd { background: var(--ed-canvas); border-color: var(--ed-line); color: var(--ed-muted); font: 10px var(--ed-mono); }
@@ -525,7 +450,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .ed-page-actions, .ed-panel-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ed-button { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 14px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; font-size: 11px; font-weight: 800; letter-spacing: -0.01em; transition: transform 150ms ease, background 150ms ease, border-color 150ms ease; }
 .ed-button:hover { transform: translateY(-1px); }
-.ed-button-primary { background: var(--ed-copper); color: #fff; }
+.ed-button-primary { background: var(--ed-copper); color: var(--ed-on-accent); }
 .ed-button-primary:hover { background: var(--ed-copper-dark); }
 .ed-button-secondary { background: var(--ed-surface); border-color: var(--ed-line); color: var(--ed-ink); }
 .ed-button-secondary:hover { border-color: var(--ed-line-strong); background: var(--ed-canvas); }
@@ -617,7 +542,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .ed-field { margin-bottom: 14px; }
 .ed-field label { display: block; margin-bottom: 7px; color: var(--ed-ink); font: 800 10px var(--ed-mono); letter-spacing: 0.04em; text-transform: uppercase; }
 .ed-field input, .ed-field select, .ed-field textarea { width: 100%; min-height: 38px; padding: 9px 10px; border: 1px solid var(--ed-line); border-radius: 5px; background: var(--ed-surface); color: var(--ed-ink); font-size: 12px; }
-.ed-field input:focus, .ed-field select:focus, .ed-field textarea:focus { border-color: var(--ed-copper); box-shadow: 0 0 0 3px rgba(0, 103, 95, 0.1); outline: 0; }
+.ed-field input:focus, .ed-field select:focus, .ed-field textarea:focus { border-color: var(--ed-copper); box-shadow: 0 0 0 3px rgba(var(--ed-accent-rgb), 0.1); outline: 0; }
 .ed-field small { display: block; margin-top: 6px; color: var(--ed-muted); font-size: 10px; line-height: 1.4; }
 .ed-checkbox-field { display: flex; gap: 9px; padding: 11px; margin: 4px 0 15px; border: 1px solid var(--ed-line); border-radius: 6px; background: var(--ed-canvas); cursor: pointer; }
 .ed-checkbox-field input { margin: 2px 0 0; accent-color: var(--ed-copper); }
@@ -889,7 +814,7 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
 #page-humanizer input:focus,
 #page-humanizer select:focus {
     border-color: var(--ed-copper) !important;
-    box-shadow: 0 0 0 3px rgba(0, 103, 95, 0.12) !important;
+    box-shadow: 0 0 0 3px rgba(var(--ed-accent-rgb), 0.12) !important;
 }
 
 #page-humanizer .metrics-grid {
@@ -966,7 +891,7 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
    reserved for status. */
 :root {
     --primary-light: #d98b6b;
-    --primary-glow: rgba(0, 103, 95, 0.24);
+    --primary-glow: rgba(var(--ed-accent-rgb), 0.24);
 }
 
 [data-theme="dark"] {
@@ -1003,8 +928,8 @@ html[data-theme="dark"] { color-scheme: only dark !important; }
 .pd-intent-tag.informational,
 .pd-severity.medium,
 .pd-alert-icon.new_ranking {
-    background: rgba(0, 103, 95, 0.10);
-    border-color: rgba(0, 103, 95, 0.22);
+    background: rgba(var(--ed-accent-rgb), 0.10);
+    border-color: rgba(var(--ed-accent-rgb), 0.22);
     color: var(--ed-copper-dark);
 }
 

@@ -104,16 +104,9 @@ document.addEventListener('DOMContentLoaded', () => {
     initVoiceProfiles();
     initDiffModeToggler();
     initToneAdjusters();
-    // Check for path on load for deep linking
-    let pathPage = window.location.pathname.substring(1);
-    if (pathPage === '') pathPage = 'dashboard';
-    const validPages = commandPages.map(p => p.page).concat(['sitemap']); // Adding sitemap just in case
-    
-    if (pathPage && validPages.includes(pathPage)) {
-        navigateTo(pathPage, true);
-    } else {
-        navigateTo('dashboard', true);
-    }
+    const pathPage = window.location.pathname.slice(1);
+    const initialPage = document.getElementById('page-' + pathPage) ? pathPage : 'dashboard';
+    navigateTo(initialPage, true);
 
     refreshAlertBadge();
     setInterval(refreshAlertBadge, 30000);
@@ -766,6 +759,11 @@ window.addEventListener('workspace-context-change', () => {
     if (['project-dashboard', 'tasks', 'technical', 'reports', 'research', 'competitors', 'tracking', 'alerts', 'seo-performance', 'onpage', 'page-speed'].includes(currentPage)) navigateTo(currentPage, true);
 });
 
+function loadSocialFrame(page) {
+    const frame = document.getElementById('iframe-' + page);
+    if (frame && !frame.hasAttribute('src')) frame.src = frame.dataset.src;
+}
+
 function navigateTo(page, isPopState = false) {
     if (currentPage === 'competitors' && page !== currentPage) {
         $('#competitorAnalysisModal')?.classList.remove('active');
@@ -817,6 +815,7 @@ function navigateTo(page, isPopState = false) {
     // Update title
     const titles = {
         dashboard: 'Dashboard',
+        clustering: 'Keyword Clustering',
         clients: 'SEO Clients',
         'project-dashboard': 'Project SEO Dashboard',
         research: 'Keyword Research',
@@ -883,16 +882,16 @@ function navigateTo(page, isPopState = false) {
         case 'agency-settings': if (typeof loadAgencySettingsPage === 'function') loadAgencySettingsPage(); break;
         case 'agency-members': if (typeof loadAgencyMembersPage === 'function') loadAgencyMembersPage(); break;
         case 'social-upload':
-            $('#iframe-social-upload').src = $('#iframe-social-upload').dataset.src;
+            loadSocialFrame('social-upload');
             break;
         case 'social-schedule': 
-            $('#iframe-social-schedule').src = $('#iframe-social-schedule').dataset.src;
+            loadSocialFrame('social-schedule');
             break;
         case 'social-platforms':
-            $('#iframe-social-platforms').src = $('#iframe-social-platforms').dataset.src;
+            loadSocialFrame('social-platforms');
             break;
         case 'social-analytics':
-            $('#iframe-social-analytics').src = $('#iframe-social-analytics').dataset.src;
+            loadSocialFrame('social-analytics');
             break;
     }
 

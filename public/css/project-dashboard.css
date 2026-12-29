@@ -59,7 +59,7 @@
 }
 
 .pdh-controls select:focus {
-    outline: 0; border-color: var(--ed-copper, var(--primary)); box-shadow: 0 0 0 3px rgba(183,85,44,0.12);
+    outline: 0; border-color: var(--ed-copper, var(--primary)); box-shadow: 0 0 0 3px rgba(var(--ed-accent-rgb), 0.12);
 }
 
 .pdh-meta {
@@ -680,8 +680,8 @@
 
 /* ─── Full Project Audit widget ─── */
 .pd-btn-accent {
-    background: var(--ed-copper, #B7552C);
-    color: #fff;
+    background: var(--ed-copper, #00675f);
+    color: var(--ed-on-accent);
     border: 0;
     padding: 8px 16px;
     border-radius: 8px;
@@ -730,7 +730,7 @@
 }
 .pd-audit-progress-fill {
     height: 100%;
-    background: var(--ed-copper, #B7552C);
+    background: var(--ed-copper, #00675f);
     transition: width 0.3s ease;
 }
 .pd-audit-progress-meta {
@@ -857,8 +857,8 @@
 /* ─── Audit settings panel + buttons ─── */
 .pd-btn-secondary {
     background: transparent;
-    color: var(--ed-copper, var(--primary, #B7552C));
-    border: 1px solid var(--ed-copper, var(--primary, #B7552C));
+    color: var(--ed-copper, var(--primary, #00675f));
+    border: 1px solid var(--ed-copper, var(--primary, #00675f));
     padding: 7px 14px;
     border-radius: 8px;
     font-weight: 600;
@@ -870,10 +870,10 @@
     margin-left: 8px;
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.pd-btn-secondary:hover { background: var(--ed-copper, var(--primary, #B7552C)); color: #fff; }
+.pd-btn-secondary:hover { background: var(--ed-copper, var(--primary, #00675f)); color: var(--ed-on-accent); }
 .pd-btn-primary {
-    background: var(--ed-copper, var(--primary, #B7552C));
-    color: #fff;
+    background: var(--ed-copper, var(--primary, #00675f));
+    color: var(--ed-on-accent);
     border: 0;
     padding: 7px 14px;
     border-radius: 8px;
@@ -1035,7 +1035,7 @@
 }
 .pd-ranked-kw-bar input:focus {
     outline: 0;
-    border-color: var(--ed-copper, var(--primary, #B7552C));
+    border-color: var(--ed-copper, var(--primary, #00675f));
     box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
 }
 .pd-ranked-kw-summary {
@@ -1072,7 +1072,7 @@
 .pd-source-badge.gsc        { background: #dbeafe; color: #1d4ed8; }
 .pd-source-badge.serper     { background: #fef3c7; color: #92400e; }
 .pd-source-badge.rank_tracker,
-.pd-source-badge.rank-tracker { background: #F1E4DD; color: var(--ed-copper-dark, #8F3D20); }
+.pd-source-badge.rank-tracker { background: var(--ed-accent-soft); color: var(--ed-copper-dark, #004e48); }
 .pd-source-badge.cache      { background: #e5e7eb; color: #4b5563; }
 .pd-source-badge.none       { background: #fee2e2; color: #991b1b; }
 .pd-ranked-kw-list {
@@ -1144,7 +1144,7 @@
 .pd-ranked-kw-add-btn {
     background: transparent;
     border: 1px solid var(--gray-light, #e5e7eb);
-    color: var(--ed-copper, var(--primary, #B7552C));
+    color: var(--ed-copper, var(--primary, #00675f));
     width: 28px;
     height: 28px;
     border-radius: 6px;
@@ -1156,9 +1156,9 @@
     transition: background-color 0.15s ease, color 0.15s ease;
 }
 .pd-ranked-kw-add-btn:hover {
-    background: var(--ed-copper, var(--primary, #B7552C));
-    color: #fff;
-    border-color: var(--ed-copper, var(--primary, #B7552C));
+    background: var(--ed-copper, var(--primary, #00675f));
+    color: var(--ed-on-accent);
+    border-color: var(--ed-copper, var(--primary, #00675f));
 }
 .pd-ranked-kw-add-btn:disabled { opacity: 0.5; cursor: wait; }
 .pd-ranked-kw-tracked {
