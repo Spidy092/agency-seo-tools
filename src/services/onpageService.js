@@ -5,7 +5,6 @@
 
 const axios = require('axios');
 const cheerio = require('cheerio');
-const { extractDomain } = require('../utils/domainUtils');
 const { assertSafeHttpUrl } = require('../utils/urlSecurity');
 
 const USER_AGENTS = [
@@ -35,8 +34,12 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
                 maxBodyLength: 5 * 1024 * 1024,
                 validateStatus: s => s < 500,
             });
+            const contentType = String(res.headers['content-type'] || '').toLowerCase();
+            if (res.status !== 200 || !/^(text\/html|application\/xhtml\+xml)(?:;|$)/.test(contentType)) {
+                throw new Error(`Expected an HTTP 200 HTML page, received ${res.status} ${contentType || 'with no content type'}`);
+            }
             rawHtml = res.data;
-            finalUrl = res.request?.res?.responseUrl || pageUrl;
+            finalUrl = safeUrl.href;
             $ = cheerio.load(rawHtml);
         } catch (err) {
             throw new Error('Could not fetch URL: ' + err.message);
@@ -49,9 +52,11 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
 
     // ── Extract raw data ──────────────────────────────────────────────────────
     const title        = $('title').first().text().trim();
-    const metaDesc     = $('meta[name="description"]').attr('content') || '';
+    const metaDesc     = ($('meta[name="description" i]').attr('content') || '').trim();
     const canonical    = $('link[rel="canonical"]').attr('href') || '';
-    const robots       = $('meta[name="robots"]').attr('content') || '';
+    const robots       = $('[name="robots" i], [name="googlebot" i]').filter('meta')
+        .map((_, element) => $(element).attr('content') || '').get().join(', ');
+    const excludesIndexing = robots.toLowerCase().split(/[\s,]+/).some(token => token === 'noindex' || token === 'none');
     const viewport     = $('meta[name="viewport"]').attr('content') || '';
     const langAttr     = $('html').attr('lang') || '';
     // E-E-A-T author signals
@@ -74,7 +79,8 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
 
     // Body text — strip non-content elements before extracting to avoid inflating word count
     // with cookie banners, sidebars, comments, hidden elements, and decorative content.
-    $([
+    const body = $('body').clone();
+    body.find([
         'script', 'style',                      // code
         'nav', 'header', 'footer',               // chrome
         'aside',                                 // sidebars/widgets
@@ -84,7 +90,7 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
         '#comments', '.comments-section',        // blog comments
         'noscript',                              // fallback content
     ].join(',')).remove();
-    const bodyText  = $('body').text().replace(/\s+/g, ' ').trim();
+    const bodyText  = body.text().replace(/\s+/g, ' ').trim();
     const wordCount = bodyText.split(/\s+/).filter(Boolean).length;
     const first100  = bodyText.split(/\s+/).slice(0, 100).join(' ').toLowerCase();
 
@@ -98,19 +104,29 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
     })).get();
 
     // Links
-    const domain = url ? extractDomain(url) : '';
+    const origin = url ? new URL(url).origin : null;
     const allLinks = $('a[href]').map((_, el) => ({
         href:   $(el).attr('href') || '',
         text:   $(el).text().trim(),
         target: $(el).attr('target') || '',
         rel:    $(el).attr('rel')   || '',
     })).get();
-    const internalLinks = allLinks.filter(l =>
-        l.href.startsWith('/') || (domain && l.href.includes(domain))
-    );
-    const externalLinks = allLinks.filter(l =>
-        l.href.startsWith('http') && domain && !l.href.includes(domain)
-    );
+    const internalLinks = [];
+    const externalLinks = [];
+    for (const link of allLinks) {
+        const href = link.href.trim();
+        if (!href || href.startsWith('#')) continue;
+        if (!origin) {
+            if (!/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href)) internalLinks.push(link);
+            continue;
+        }
+        try {
+            const target = new URL(href, url);
+            if (target.protocol !== 'http:' && target.protocol !== 'https:') continue;
+            if (target.origin === origin) internalLinks.push(link);
+            else externalLinks.push(link);
+        } catch {}
+    }
 
     // Schema
     const schemaScripts = [];
@@ -171,7 +187,7 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
         h2s.concat(h3s).some(h => /faq|frequent|question/i.test(h));
 
     // HTTPS
-    const isHttps = url.startsWith('https://') || isHtml;
+    const isHttps = isHtml ? null : url.startsWith('https://');
 
     // hreflang links (multi-region/multi-language signal)
     const hreflangLinks = $('link[rel="alternate"][hreflang]').map((_, el) => ({
@@ -191,7 +207,7 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
     });
 
     // Image alt text quality
-    const imgsNoAlt      = allImgs.filter(i => i.alt === undefined || i.alt === '');
+    const imgsNoAlt      = allImgs.filter(i => i.alt === undefined);
     const imgsNoDimension = allImgs.filter(i => !i.width || !i.height);
     const imgsNoLazy     = allImgs.filter(i => i.loading !== 'lazy');
     const kwInAnyAlt     = kw && allImgs.some(i => (i.alt || '').toLowerCase().includes(kw));
@@ -222,16 +238,16 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
     // ── TITLE ─────────────────────────────────────────────────────────────────
     if (!title) {
         addIssue('title', 'critical', 'Title tag missing',
-            'Every page must have a <title> tag. Without it Google picks random text.',
+            'The HTML has no usable title. Google may generate a title link from other page signals.',
             `Add inside <head>:\n<title>${kw ? kw.charAt(0).toUpperCase() + kw.slice(1) + ' | Your Brand' : 'Page Title | Your Brand'}</title>`,
             'None', '50–60 characters with keyword');
     } else {
-        if (title.length < 30) addIssue('title', 'critical', 'Title too short (' + title.length + ' chars)',
-            'Title is too short. You are wasting valuable ranking space.',
+        if (title.length < 30) addIssue('title', 'good', 'Short title preview (' + title.length + ' chars)',
+            'Review whether the short title clearly identifies the page.',
             `Expand your title to 50–60 characters.\nCurrent: "${title}"`,
             title, '50–60 characters');
-        if (title.length > 60) addIssue('title', 'critical', 'Title too long (' + title.length + ' chars)',
-            'Google will cut off your title in search results after ~60 characters.',
+        if (title.length > 60) addIssue('title', 'good', 'Long title preview (' + title.length + ' chars)',
+            'Search result title links may be truncated to fit the device. Review the preview as an estimate.',
             `Shorten to under 60 characters.\nCurrent: "${title}"`,
             title, 'Under 60 characters');
         if (kw && !kwInTitle) addIssue('title', 'critical', 'Keyword not in title',
@@ -246,17 +262,17 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
 
     // ── META DESCRIPTION ─────────────────────────────────────────────────────
     if (!metaDesc) {
-        addIssue('meta', 'critical', 'Meta description missing',
-            'Without a meta description Google writes one itself — usually badly.',
+        addIssue('meta', 'important', 'Meta description missing',
+            'Google primarily uses page content for snippets and may use a relevant meta description.',
             `Add inside <head>:\n<meta name="description" content="${keyword ? 'Professional ' + keyword + ' services. Get a free quote today. Call us now!' : 'Your compelling description here. Include your keyword and a call to action. 150-160 characters.'}">`,
             'None', '150–160 characters');
     } else {
-        if (metaDesc.length < 70) addIssue('meta', 'critical', 'Meta description too short (' + metaDesc.length + ' chars)',
-            'Too short — you are not giving Google enough context about your page.',
+        if (metaDesc.length < 70) addIssue('meta', 'good', 'Short meta description preview (' + metaDesc.length + ' chars)',
+            'Review whether the description adequately summarizes the page.',
             `Expand to 150–160 characters.\nCurrent: "${metaDesc}"`,
             metaDesc, '150–160 characters');
-        if (metaDesc.length > 160) addIssue('meta', 'critical', 'Meta description too long (' + metaDesc.length + ' chars)',
-            'Google will cut it off. Users see "..." in search results.',
+        if (metaDesc.length > 160) addIssue('meta', 'good', 'Long meta description preview (' + metaDesc.length + ' chars)',
+            'Snippet text may be truncated to fit the device. Review this preview as an estimate.',
             `Shorten to under 160 characters.\nCurrent: "${metaDesc}"`,
             metaDesc, 'Under 160 characters');
         if (kw && !kwInDesc) addIssue('meta', 'important', 'Keyword not in meta description',
@@ -361,9 +377,9 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
     // ── IMAGES ────────────────────────────────────────────────────────────────
     if (allImgs.length > 0) {
         if (imgsNoAlt.length > 0) addIssue('images', 'critical', `${imgsNoAlt.length} image(s) missing alt text`,
-            'Alt text tells Google what the image is. Missing alt = missed SEO opportunity + accessibility issue.',
+            'Alt text tells Google what the image is. Decorative images can have an empty alt attribute. Images with no attribute need review.',
             `Add descriptive alt text to each image:\n${imgsNoAlt.slice(0, 3).map(i => `<img src="${i.src}" alt="Describe what this image shows">`).join('\n')}`,
-            `${imgsNoAlt.length} images have no alt`, 'All images need alt text');
+            `${imgsNoAlt.length} images have no alt`, 'Use descriptive alt or an empty alt for decorative images');
         if (imgsGenericAlt.length > 0) addIssue('images', 'important', `${imgsGenericAlt.length} image(s) have generic/meaningless alt text`,
             'Alt text like "image", "banner", or "photo" provides zero SEO value. Google ignores them.',
             `Replace with descriptive alts:\n${imgsGenericAlt.slice(0, 3).map(i => `<img src="${i.src}" alt="Describe exactly what this image shows — include ${keyword || 'your keyword'} if relevant">`).join('\n')}`,
@@ -444,7 +460,7 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
         'Links that open in a new tab without rel="noopener" allow the linked page to access your window object (reverse tabnapping). This is both a security risk and a technical SEO signal.',
         `Add rel="noopener noreferrer" to all external links that open in a new tab:\n${unsafeExternalLinks.slice(0, 3).map(l => `<a href="${l.href}" target="_blank" rel="noopener noreferrer">${l.text || 'Link text'}</a>`).join('\n')}`,
         `${unsafeExternalLinks.length} links use target="_blank" without noopener`, 'Add rel="noopener noreferrer"');
-    if (externalLinks.length === 0) addIssue('links', 'good', 'No external links found',
+    if (origin && externalLinks.length === 0) addIssue('links', 'good', 'No external links found',
         'Linking to authoritative external sources (Wikipedia, official sites) builds trust.',
         'Add 2–3 links to reputable sources related to your topic.',
         'No external links', '2–3 authoritative links');
@@ -462,10 +478,10 @@ async function analyzeOnPage(urlOrHtml, keyword = '', isHtml = false) {
         'Without viewport tag your site looks broken on mobile. Google ranks mobile-first.',
         `Add inside <head>:\n<meta name="viewport" content="width=device-width, initial-scale=1">`,
         'No viewport', 'Required for mobile');
-    if (robots && robots.includes('noindex')) addIssue('technical', 'critical', 'Page is set to noindex',
-        'This page is HIDDEN from Google! The robots meta tag is blocking indexing.',
-        `Change:\n<meta name="robots" content="noindex"> \nTo:\n<meta name="robots" content="index, follow">`,
-        robots, 'index, follow');
+    if (excludesIndexing) addIssue('technical', 'critical', 'Page is set to noindex',
+        'The HTML contains a robots or Googlebot directive that prevents indexing when Google can crawl the page.',
+        'Confirm whether the restriction is intentional. Review the directive if this page should be indexed.',
+        robots, 'An indexing directive that matches the intended page visibility');
     if (!langAttr) addIssue('technical', 'important', 'No lang attribute on <html> tag',
         'The lang attribute tells Google what language your page is in.',
         `Change:\n<html>\nTo:\n<html lang="en">`,

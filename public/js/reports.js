@@ -6,16 +6,24 @@
 // ─── State ───
 let currentReport = null;
 let savedReportId = null;
+let reportContextRevision = 0;
+let reportClientId = null;
+let reportProjectId = null;
 
 // ─── Init ───
 document.addEventListener('DOMContentLoaded', () => {
-    loadClients();
     loadSavedReports();
     loadScheduledReports();
+    window.addEventListener('workspace-context-selected', ({ detail }) => {
+        const select = document.getElementById('reportClientSelect');
+        if ([...select.options].some(option => option.value === detail.clientId)) {
+            select.value = detail.clientId;
+            applyReportClient(select);
+        }
+    });
     checkSmtpStatus();
 
     document.getElementById('generateReportBtn').addEventListener('click', generateReport);
-    document.getElementById('saveReportBtn')?.addEventListener('click', saveReport);
     document.getElementById('shareReportBtn')?.addEventListener('click', createShareLink);
     document.getElementById('openReportBtn')?.addEventListener('click', openFullReport);
 
@@ -28,6 +36,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // ─── Load Clients into Select ───
 async function loadClients() {
     try {
+        await window.workspaceContext.ready();
         const res = await fetch('/api/clients');
         const { clients = [] } = await res.json();
         const select = document.getElementById('reportClientSelect');
@@ -40,18 +49,34 @@ async function loadClients() {
             opt.dataset.domain = c.website_url || '';
             select.appendChild(opt);
         });
-        select.addEventListener('change', () => {
-            const chosen = select.options[select.selectedIndex];
-            const domain = chosen.dataset.domain || '';
-            if (domain) {
-                document.getElementById('reportDomain').value = domain.replace(/^https?:\/\//, '').replace(/\/$/, '');
-            }
-            autoFillTitle();
-            if (select.value) showReportToast('Client context set. Review the period, then generate the evidence draft.', 'info');
-        });
+        if (!select.dataset.bound) {
+            select.dataset.bound = 'true';
+            select.addEventListener('change', () => {
+                const current = window.workspaceContext.get();
+                window.workspaceContext.set(select.value, select.value === current.clientId ? current.projectId : '');
+                applyReportClient(select);
+            });
+        }
+        select.value = window.workspaceContext.get().clientId;
+        applyReportClient(select);
     } catch (err) {
         console.warn('Could not load clients for report builder:', err.message);
     }
+}
+
+function applyReportClient(select) {
+    const projectId = window.workspaceContext.get().projectId;
+    if (select.value === reportClientId && projectId === reportProjectId) return;
+    reportClientId = select.value;
+    reportProjectId = projectId;
+    reportContextRevision++;
+    currentReport = null;
+    savedReportId = null;
+    const domain = select.selectedOptions[0]?.dataset.domain || '';
+    document.getElementById('reportDomain').value = domain.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    document.getElementById('reportTitle').value = '';
+    document.getElementById('reportPreviewCard').style.display = 'none';
+    autoFillTitle();
 }
 
 // ─── Auto Fill Title ───
@@ -70,6 +95,8 @@ function autoFillTitle() {
 async function generateReport() {
     const domain = document.getElementById('reportDomain')?.value?.trim();
     const clientId = document.getElementById('reportClientSelect')?.value || null;
+    const workspace = window.workspaceContext?.get();
+    const projectId = workspace?.clientId === clientId ? workspace.projectId || undefined : undefined;
     const periodDays = parseInt(document.getElementById('reportPeriod')?.value || '30');
     const reportTitle = document.getElementById('reportTitle')?.value?.trim();
     const includePageSpeed = document.getElementById('reportIncludePageSpeed')?.checked !== false;
@@ -84,6 +111,7 @@ async function generateReport() {
     btn.style.display = 'none';
     generating.style.display = 'block';
     savedReportId = null;
+    const revision = reportContextRevision;
 
     try {
         const res = await fetch('/api/reports/generate', {
@@ -92,6 +120,8 @@ async function generateReport() {
             body: JSON.stringify({
                 domain: domain || null,
                 clientId: clientId || null,
+                projectId,
+                saveDraft: true,
                 periodDays,
                 reportTitle: reportTitle || undefined,
                 includePageSpeed,
@@ -101,9 +131,12 @@ async function generateReport() {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to generate report');
 
+        if (revision !== reportContextRevision) return;
         currentReport = data.report;
+        savedReportId = data.reportId;
+        loadSavedReports();
         renderReportPreview(currentReport);
-        showReportToast('Report generated successfully!', 'success');
+        showReportToast('Draft saved. Review it before approval.', 'success');
     } catch (err) {
         showReportToast(`Error: ${err.message}`, 'error');
     } finally {
@@ -127,13 +160,16 @@ function renderReportPreview(report) {
     const plan = list(aiNarrative.nextMonthPlan);
     const provenance = report.provenance || {};
     const sourceCount = Object.values(provenance).filter(item => item && item.status !== 'not_collected').length;
-    const estimatedTraffic = summary.trackedKeywords ? Number(summary.estimatedMonthlyTraffic || 0).toLocaleString() : 'Not collected';
+    const estimatedTraffic = summary.estimatedMonthlyTraffic === null || summary.estimatedMonthlyTraffic === undefined
+        ? 'Unavailable'
+        : Number(summary.estimatedMonthlyTraffic).toLocaleString();
+    const trafficNote = summary.trafficNote || 'Proxy only from keywords with collected volume; unavailable volumes excluded.';
     const gscClicks = data.gsc ? summary.gscClicks : 'Not collected';
 
     content.innerHTML = `
         <div class="ed-preview-meta">
             <div><div class="ed-preview-title">${escHtml(meta.title || 'Untitled report')}</div><div class="ed-preview-meta-copy">${formatDate(meta.periodStart)} → ${formatDate(meta.periodEnd)}${meta.domain ? ` · ${escHtml(meta.domain)}` : ''}</div></div>
-            <div class="ed-preview-score"><strong>${metric(aiNarrative.overallHealthScore)}${aiNarrative.overallHealthScore !== undefined && aiNarrative.overallHealthScore !== null ? '%' : ''}</strong><span>Narrative signal</span></div>
+            <div class="ed-preview-score"><strong>Evidence</strong><span>AI labelled · no health %</span></div>
         </div>
         <div class="ed-preview-grid">
             ${statChip(metric(summary.trackedKeywords), 'Tracked keywords')}
@@ -146,7 +182,7 @@ function renderReportPreview(report) {
             ${statChip(metric(summary.latestTechnicalScore), 'Technical score')}
             ${statChip(metric(gscClicks), 'GSC clicks')}
         </div>
-        <div class="ed-preview-block"><h3>Traffic estimate <span class="ed-preview-inline-note">Proxy from ranking CTR model</span></h3><p class="ed-preview-large-value">${estimatedTraffic} <span>visits / month</span></p></div>
+        <div class="ed-preview-block"><h3>Traffic estimate <span class="ed-preview-inline-note">Proxy from ranking CTR model · ${escHtml(trafficNote)}</span></h3><p class="ed-preview-large-value">${estimatedTraffic} <span>visits / month</span></p></div>
         <div class="ed-preview-columns">
             <div class="ed-preview-block"><h3>Executive summary</h3><p>${escHtml(aiNarrative.executiveSummary || 'No narrative was generated for this draft.')}</p></div>
             <div class="ed-preview-block"><h3>Report coverage</h3><p>${sourceCount} source${sourceCount === 1 ? '' : 's'} contributed. Open the source coverage row above before saving this draft.</p></div>
@@ -155,6 +191,10 @@ function renderReportPreview(report) {
             <div class="ed-preview-block"><h3>Key wins</h3>${renderPreviewList(wins, 'No wins recorded in this period.', 'green')}</div>
             <div class="ed-preview-block"><h3>Issues to review</h3>${renderPreviewList(issues, 'No issues recorded in this period.', 'amber')}</div>
         </div>
+        ${data.taskProgress ? `<div class="ed-preview-block"><h3>Task and verification progress</h3>
+            <p>${escHtml(String(data.taskProgress.completed))} completed tasks updated this period ·
+                ${escHtml(String(data.taskProgress.verified))} linked findings verified clear</p>
+        </div>` : ''}
         ${renderGscPreview(data.gsc)}
         <div class="ed-preview-block"><h3>PageSpeed and Core Web Vitals</h3>${renderPageSpeedPreview(data.pageSpeed)}</div>
         <div class="ed-preview-block"><h3>Content recommendations</h3>${recommendations.length ? recommendations.map(rec => `<div class="ed-preview-recommendation"><strong>${escHtml(rec.title)}</strong><span>${escHtml(rec.rationale)}</span><small>${escHtml(rec.type || 'recommendation')}</small></div>`).join('') : '<p>Not collected.</p>'}</div>
@@ -164,37 +204,6 @@ function renderReportPreview(report) {
     window.evidenceDesk?.markReportSources(report);
     card.style.display = '';
     card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-// ─── Save Report ───
-async function saveReport() {
-    if (!currentReport) return;
-    const btn = document.getElementById('saveReportBtn');
-    const orig = btn.innerHTML;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving...';
-    btn.disabled = true;
-
-    try {
-        const res = await fetch('/api/reports/save', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ report: currentReport }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-        savedReportId = data.reportId;
-        showReportToast('Report saved!', 'success');
-        loadSavedReports();
-        const shareBtn = document.getElementById('shareReportBtn');
-        if (shareBtn) shareBtn.disabled = false;
-        // Update open button
-        document.getElementById('openReportBtn').onclick = () => window.open(`/reports/${savedReportId}/html`, '_blank');
-    } catch (err) {
-        showReportToast(`Save failed: ${err.message}`, 'error');
-    } finally {
-        btn.innerHTML = orig;
-        btn.disabled = false;
-    }
 }
 
 async function requestShareLink(id) {
@@ -259,13 +268,36 @@ function openFullReport() {
 }
 
 // ─── Load Saved Reports ───
+async function reviewReport(id, action, button) {
+    button.disabled = true;
+    try {
+        const field = document.getElementById(`reportDeliveryRecipients-${id}`);
+        const options = { method: 'POST' };
+        if (action === 'deliver' && field) {
+            const recipients = field.value.split(',').map(value => value.trim()).filter(Boolean);
+            if (!recipients.length) throw new Error('Enter an email recipient for this report');
+            options.headers = { 'Content-Type': 'application/json' };
+            options.body = JSON.stringify({ recipients });
+        }
+        const response = await fetch(`/api/reports/${id}/${action}`, options);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Report action failed');
+        showReportToast(action === 'approve' ? 'Report approved' : result.receipt?.status === 'partial'
+            ? 'SMTP accepted only some recipients' : 'SMTP accepted the approved report', 'success');
+    } catch (err) {
+        showReportToast(err.message, 'error');
+    } finally {
+        await loadSavedReports();
+    }
+}
+
 async function loadSavedReports() {
     const container = document.getElementById('savedReportsList');
     if (!container) return;
 
     try {
         const res = await fetch('/api/reports');
-        const { reports = [] } = await res.json();
+        const { reports = [], canApprove = false } = await res.json();
 
         if (!reports.length) {
             container.innerHTML = '<p class="ed-empty-copy">No saved reports yet. Generate the first evidence draft above.</p>';
@@ -278,13 +310,18 @@ async function loadSavedReports() {
                 <div style="flex:1;min-width:0;">
                     <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(r.title)}</div>
                     <div style="font-size:11px;color:var(--text-muted);">
-                        ${r.client_name ? escHtml(r.client_name) + ' · ' : ''}${r.period_days} days · ${formatDate(r.generated_at)}
+                        ${r.client_name ? escHtml(r.client_name) + ' · ' : ''}${r.period_days} days · ${formatDate(r.generated_at)} · ${r.approved_at ? 'Approved' : 'Draft'}
+                        ${r.task_project ? ' · Task project: ' + escHtml(r.task_project) : ''}
+                        ${r.delivery_receipt?.status === 'partial' ? ` · SMTP accepted ${r.delivery_receipt.acceptedCount} of ${r.delivery_receipt.recipientCount}`
+                            : r.delivery_sent_at ? ' · SMTP accepted' : r.delivery_failed_at ? ' · Delivery unconfirmed' : r.delivery_started_at ? ' · Delivery started' : ''}
                     </div>
                 </div>
                 <div style="display:flex;gap:6px;flex-shrink:0;">
-                    <button onclick="shareReportById(${r.id})" class="btn btn-sm btn-outline" title="Copy expiring share link">
-                        <i class="fas fa-link"></i>
-                    </button>
+                    ${r.approved_at && canApprove ? `<button onclick="shareReportById(${r.id})" class="btn btn-sm btn-outline">Share</button>`
+                        : canApprove && !r.approved_at ? `<button onclick="reviewReport(${r.id}, 'approve', this)" class="btn btn-sm btn-outline">Approve</button>` : ''}
+                    ${canApprove && r.approved_at && (r.scheduled_delivery || r.server_snapshot) && !r.delivery_started_at
+                        ? `${r.scheduled_delivery ? '' : `<input type="text" id="reportDeliveryRecipients-${r.id}" aria-label="Report recipients" placeholder="Recipient emails">`}
+                           <button onclick="reviewReport(${r.id}, 'deliver', this)" class="btn btn-sm btn-outline">Send approved report</button>` : ''}
                     <button onclick="window.open('/reports/${r.id}/html','_blank')" class="btn btn-sm btn-primary" title="Open full report">
                         <i class="fas fa-external-link-alt"></i>
                     </button>
@@ -447,16 +484,21 @@ async function loadScheduledReports() {
                 <div style="flex:1;min-width:0;">
                     <div style="font-weight:600;font-size:13px;">${escHtml(s.title)}</div>
                     <div style="font-size:11px;color:var(--text-muted);">
-                        ${escHtml(s.domain)} · ${freqLabels[s.frequency] || s.frequency} at ${String(s.hour).padStart(2, '0')}:00
+                        ${escHtml(s.domain)} · ${freqLabels[s.frequency] || s.frequency} at ${String(s.hour).padStart(2, '0')}:00 ${s.schedule_utc ? 'UTC' : 'server time'}
+                        ${s.project_name ? ' · Task project: ' + escHtml(s.project_name) : ''}
                         · ${recipients.length} recipient${recipients.length !== 1 ? 's' : ''}
                     </div>
                     <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
                         ${s.last_sent_at ? 'Last sent: ' + formatDate(s.last_sent_at) : 'Never sent'}
-                        ${s.next_run_at ? ' · Next: ' + formatDate(s.next_run_at) : ''}
+                        ${s.next_run_at ? ' · Occurrence: ' + new Date(s.next_run_at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : ''}
+                        ${s.retry_at ? ' · Retry: ' + new Date(s.retry_at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : ''}
+                        ${s.last_error ? ' · ' + escHtml(s.last_error) : ''}
+                        ${s.last_report_id ? ` · <a href="/reports/${Number(s.last_report_id)}/html">Open latest draft</a>` : ''}
                     </div>
                 </div>
                 <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
-                    <span style="font-size:11px;padding:3px 8px;border-radius:12px;font-weight:600;${s.is_active ? 'background:#d1fae5;color:#065f46;' : 'background:#fee2e2;color:#991b1b;'}">${s.is_active ? 'Active' : 'Paused'}</span>
+                    <span style="font-size:11px;padding:3px 8px;border-radius:12px;font-weight:600;${s.is_active ? 'background:#d1fae5;color:#065f46;' : 'background:#fee2e2;color:#991b1b;'}">${s.is_active ? (s.run_state === 'failed' ? 'Needs attention' : s.run_state === 'retrying' ? 'Retry scheduled' : s.run_state === 'running' ? 'Generating' : 'Active') : 'Paused'}</span>
+                    ${s.is_active && s.run_state === 'failed' ? `<button type="button" class="btn btn-sm btn-outline" onclick="retryScheduledReport(${Number(s.id)})">Retry draft</button>` : ''}
                     <button onclick="toggleScheduledReport(${s.id}, ${!s.is_active})" class="btn btn-sm btn-outline" title="${s.is_active ? 'Pause' : 'Resume'}">
                         <i class="fas ${s.is_active ? 'fa-pause' : 'fa-play'}"></i>
                     </button>
@@ -478,6 +520,10 @@ async function createScheduledReport() {
     const frequency = document.getElementById('schedFrequency')?.value || 'monthly';
     const hour = parseInt(document.getElementById('schedHour')?.value || '8');
     const dayOfMonth = parseInt(document.getElementById('schedDayOfMonth')?.value || '1');
+    const dayOfWeek = Number(document.getElementById('schedDayOfWeek').value);
+    const workspace = window.workspaceContext?.get();
+    const clientId = workspace?.clientId || undefined;
+    const projectId = workspace?.projectId || undefined;
 
     if (!domain) { showReportToast('Enter a domain', 'error'); return; }
     if (!recipientsRaw) { showReportToast('Enter at least one recipient email', 'error'); return; }
@@ -489,7 +535,7 @@ async function createScheduledReport() {
         const res = await fetch('/api/scheduled-reports', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ domain, title, recipients, frequency, hour, dayOfMonth }),
+            body: JSON.stringify({ domain, title, recipients, frequency, hour, dayOfMonth, dayOfWeek, clientId, projectId }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to create schedule');
@@ -501,6 +547,18 @@ async function createScheduledReport() {
         document.getElementById('schedTitle').value = '';
     } catch (err) {
         showReportToast(`Error: ${err.message}`, 'error');
+    }
+}
+
+async function retryScheduledReport(id) {
+    try {
+        const response = await fetch(`/api/scheduled-reports/${id}/retry`, { method: 'POST' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        showReportToast('Draft queued for retry', 'success');
+        await loadScheduledReports();
+    } catch (error) {
+        showReportToast(error.message || 'Could not queue retry', 'error');
     }
 }
 

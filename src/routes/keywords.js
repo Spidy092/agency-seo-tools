@@ -13,6 +13,19 @@ const log = createLogger('routes:keywords');
 
 const VALID_INTENTS = new Set(['informational', 'navigational', 'commercial', 'transactional']);
 
+function toNullableNumber(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : null;
+}
+
+function toNullableCompetition(value) {
+    if (value === null || value === undefined) return null;
+    const str = String(value).trim().toLowerCase();
+    if (!str || str === 'unknown') return null;
+    return str;
+}
+
 function normalizeBulkKeywordItems(items = []) {
     const seen = new Set();
     return (Array.isArray(items) ? items : [])
@@ -22,12 +35,21 @@ function normalizeBulkKeywordItems(items = []) {
             const key = keyword.toLowerCase();
             if (!keyword || seen.has(key)) return null;
             seen.add(key);
+            const volumeRaw = raw.volume ?? raw.searchVolume ?? null;
+            const cpcRaw = raw.cpc ?? raw.cpcBidMidpoint ?? null;
+            const difficultyRaw = raw.difficulty ?? null;
+            const sourceRaw = raw.source ?? raw.dataSource ?? null;
             return {
                 keyword,
-                volume: Number(raw.volume || raw.searchVolume || 0),
-                competition: String(raw.competition || 'unknown').toLowerCase(),
-                cpc: Number(raw.cpc || 0),
-                difficulty: Number(raw.difficulty || 0),
+                // null = unavailable/missing; 0 is preserved only when explicitly provided.
+                volume: volumeRaw === null ? null : toNullableNumber(volumeRaw),
+                competition: toNullableCompetition(raw.competition),
+                cpc: cpcRaw === null ? null : toNullableNumber(cpcRaw),
+                difficulty: difficultyRaw === null ? null : toNullableNumber(difficultyRaw),
+                // Provenance passthrough: only provider-reported sources are trusted
+                // downstream; anything else resolves to unknown-provenance.
+                dataSource: typeof sourceRaw === 'string' && sourceRaw ? sourceRaw : null,
+                isReal: raw.isReal === true ? true : (raw.isReal === false ? false : null),
                 intent: VALID_INTENTS.has(raw.intent) ? raw.intent : keywordService.analyzeKeywordIntent(keyword).primary,
                 priorityScore: Number(raw.priorityScore || raw.opportunityScore || 0),
             };
@@ -76,6 +98,26 @@ const SUPPORTED_LOCATIONS = {
         },
     },
 };
+
+async function saveCompetitorObservations(db, observations, { keywordId, agencyId, projectId, location, searchContext = {} }) {
+    for (const row of observations || []) {
+        await db.query(
+            `INSERT INTO competitors (
+                domain, keyword_id, rank_position, url, title, description, agency_id, project_id,
+                location, language, device, engine, depth, provider
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+             ON CONFLICT (domain, keyword_id, (COALESCE(agency_id::text, '')), (COALESCE(project_id::text, '')))
+             DO UPDATE SET rank_position = EXCLUDED.rank_position, url = EXCLUDED.url, title = EXCLUDED.title,
+                description = EXCLUDED.description, location = EXCLUDED.location, language = EXCLUDED.language,
+                device = EXCLUDED.device, engine = EXCLUDED.engine, depth = EXCLUDED.depth,
+                provider = EXCLUDED.provider, discovered_at = NOW()`,
+            [row.domain, keywordId, row.position, row.url, row.title, row.description, agencyId,
+                projectId || null, location || null, searchContext.language || null, searchContext.device || null,
+                searchContext.engine || null, searchContext.depth ?? null, searchContext.provider || null]
+        );
+    }
+}
 
 async function keywordRoutes(fastify, options) {
     const { db } = options;
@@ -175,18 +217,25 @@ async function keywordRoutes(fastify, options) {
 
                 const result = await keywordService.advancedKeywordResearch(keyword, options);
 
-                // Store keyword in database
+                // Store keyword in database (null = unavailable, never 0-by-default;
+                // provenance recorded so unknown-origin rows are never trusted later;
+                // collected_at set only for trusted provider metrics, else preserved)
+                const trustedMetrics = (result.metrics.dataSource === 'google_ads_keyword_planner' || result.metrics.dataSource === 'google_ads')
+                    && result.metrics.isReal === true;
                 const dbResult = await db.query(
-                    `INSERT INTO keywords (keyword, location, search_volume, competition, cpc, difficulty)
-                     VALUES ($1, $2, $3, $4, $5, $6)
+                    `INSERT INTO keywords (keyword, location, search_volume, competition, cpc, difficulty, data_source, is_real, collected_at)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                      ON CONFLICT (keyword, location) DO UPDATE SET
                          search_volume = $3,
                          competition = $4,
                          cpc = $5,
                          difficulty = $6,
+                         data_source = $7,
+                         is_real = $8,
+                         collected_at = COALESCE($9, keywords.collected_at),
                          updated_at = NOW()
                      RETURNING id`,
-                    [keyword, location, result.metrics.searchVolume, result.metrics.competition, result.metrics.cpc.estimated, result.metrics.difficulty]
+                    [keyword, location, result.metrics.searchVolume ?? null, result.metrics.competition ?? null, result.metrics.cpc?.estimated ?? null, result.metrics.difficulty ?? null, result.metrics.dataSource ?? null, result.metrics.isReal ?? null, trustedMetrics ? new Date().toISOString() : null]
                 );
 
                 const keywordId = dbResult.rows[0].id;
@@ -198,28 +247,15 @@ async function keywordRoutes(fastify, options) {
                          ON CONFLICT (project_id, keyword_id) DO UPDATE SET
                              intent = COALESCE($3, seo_project_keywords.intent),
                              priority_score = GREATEST(seo_project_keywords.priority_score, $4)`,
-                        [projectId, keywordId, result.intent?.primary || null, result.metrics.opportunityScore || 0]
+                        [projectId, keywordId, result.intent?.primary || null, result.metrics.opportunityScore ?? 0]
                     );
                     await db.query(`UPDATE seo_projects SET updated_at = NOW() WHERE id = $1`, [projectId]);
                     await db.query(`UPDATE seo_clients SET updated_at = NOW() WHERE id = $1`, [project.client_id]);
                 }
 
-                // Store competitors from SERP results
-                if (result.competitors) {
-                    for (const serp of result.competitors) {
-                        await db.query(
-                            `INSERT INTO competitors (domain, keyword_id, rank_position, url, title, description)
-                             VALUES ($1, $2, $3, $4, $5, $6)
-                             ON CONFLICT (domain, keyword_id) DO UPDATE SET
-                                 rank_position = $3,
-                                 url = $4,
-                                 title = $5,
-                                 description = $6,
-                                 discovered_at = NOW()`,
-                            [serp.domain, keywordId, serp.position, serp.url, serp.title, serp.description]
-                        );
-                    }
-                }
+                await saveCompetitorObservations(db, result.competitors, {
+                    keywordId, agencyId: ctx.agencyId, projectId, location, searchContext: result.searchContext,
+                });
 
                 return {
                     success: true,
@@ -252,10 +288,13 @@ async function keywordRoutes(fastify, options) {
                             required: ['keyword'],
                             properties: {
                                 keyword: { type: 'string' },
-                                volume: { type: 'number' },
-                                competition: { type: 'string' },
-                                cpc: { type: 'number' },
-                                difficulty: { type: 'number' },
+                                volume: { type: ['number', 'null'] },
+                                competition: { type: ['string', 'null'] },
+                                cpc: { type: ['number', 'null'] },
+                                difficulty: { type: ['number', 'null'] },
+                                source: { type: ['string', 'null'] },
+                                dataSource: { type: ['string', 'null'] },
+                                isReal: { type: ['boolean', 'null'] },
                                 intent: { type: 'string' },
                                 priorityScore: { type: 'number' },
                             },
@@ -285,8 +324,12 @@ async function keywordRoutes(fastify, options) {
                 return reply.code(400).send({ error: 'At least one keyword is required' });
             }
 
+            let client;
             try {
-                const projectAccess = await db.query(
+                client = await (typeof db.getClient === 'function' ? db.getClient() : null);
+                const runner = client || db;
+
+                const projectAccess = await runner.query(
                     `SELECT p.id, p.client_id, p.name AS project_name, c.website_url, c.agency_id
                      FROM seo_projects p
                      JOIN seo_clients c ON c.id = p.client_id
@@ -305,25 +348,29 @@ async function keywordRoutes(fastify, options) {
                 let briefsCreated = 0;
                 const briefErrors = [];
 
+                if (client) await client.query('BEGIN');
+
                 for (const item of items) {
-                    const keywordResult = await db.query(
-                        `INSERT INTO keywords (keyword, location, search_volume, competition, cpc, difficulty)
-                         VALUES ($1, $2, $3, $4, $5, $6)
+                    const keywordResult = await runner.query(
+                        `INSERT INTO keywords (keyword, location, search_volume, competition, cpc, difficulty, data_source, is_real)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                          ON CONFLICT (keyword, location) DO UPDATE SET
-                             search_volume = GREATEST(keywords.search_volume, $3),
-                             competition = COALESCE(NULLIF($4, 'unknown'), keywords.competition),
-                             cpc = GREATEST(keywords.cpc, $5),
-                             difficulty = GREATEST(keywords.difficulty, $6),
+                             search_volume = COALESCE($3, keywords.search_volume),
+                             competition = COALESCE($4, keywords.competition),
+                             cpc = COALESCE($5, keywords.cpc),
+                             difficulty = COALESCE($6, keywords.difficulty),
+                             data_source = COALESCE($7, keywords.data_source),
+                             is_real = COALESCE($8, keywords.is_real),
                              updated_at = NOW()
                          RETURNING id`,
-                        [item.keyword, location, item.volume, item.competition, item.cpc, item.difficulty]
+                        [item.keyword, location, item.volume, item.competition, item.cpc, item.difficulty, item.dataSource, item.isReal]
                     );
 
                     savedKeywords++;
                     const keywordId = keywordResult.rows[0].id;
 
                     if (saveKeywords) {
-                        await db.query(
+                        await runner.query(
                             `INSERT INTO seo_project_keywords (project_id, keyword_id, intent, priority_score)
                              VALUES ($1, $2, $3, $4)
                              ON CONFLICT (project_id, keyword_id) DO UPDATE SET
@@ -336,13 +383,13 @@ async function keywordRoutes(fastify, options) {
 
                     if (createTasks) {
                         const title = `Create or optimize page for "${item.keyword}"`;
-                        const existing = await db.query(
+                        const existing = await runner.query(
                             `SELECT id FROM seo_tasks WHERE project_id = $1 AND LOWER(title) = LOWER($2) LIMIT 1`,
                             [projectId, title]
                         );
 
                         if (!existing.rows.length) {
-                            await db.query(
+                            await runner.query(
                                 `INSERT INTO seo_tasks (user_id, agency_id, client_id, project_id, title, description, category, impact, effort, priority, status)
                                  VALUES ($1, $2, $3, $4, $5, $6, 'content', $7, 'medium', $8, 'todo')`,
                                 [
@@ -360,6 +407,11 @@ async function keywordRoutes(fastify, options) {
                         }
                     }
                 }
+
+                await runner.query(`UPDATE seo_projects SET updated_at = NOW() WHERE id = $1`, [projectId]);
+                await runner.query(`UPDATE seo_clients SET updated_at = NOW() WHERE id = $1`, [project.client_id]);
+
+                if (client) await client.query('COMMIT');
 
                 if (createBriefs) {
                     const briefItems = items.slice(0, Math.min(Number(briefLimit) || 3, 5));
@@ -396,9 +448,6 @@ async function keywordRoutes(fastify, options) {
                     }
                 }
 
-                await db.query(`UPDATE seo_projects SET updated_at = NOW() WHERE id = $1`, [projectId]);
-                await db.query(`UPDATE seo_clients SET updated_at = NOW() WHERE id = $1`, [project.client_id]);
-
                 return {
                     success: true,
                     savedKeywords,
@@ -408,8 +457,15 @@ async function keywordRoutes(fastify, options) {
                     briefErrors,
                 };
             } catch (err) {
+                if (client) {
+                    try { await client.query('ROLLBACK'); } catch {}
+                }
                 log.error({ err: err.message, projectId }, 'bulk keyword project action failed');
                 return reply.code(500).send({ error: err.message });
+            } finally {
+                if (client && typeof client.release === 'function') {
+                    client.release();
+                }
             }
         },
     });
@@ -427,53 +483,47 @@ async function keywordRoutes(fastify, options) {
             },
         },
         handler: async (request, reply) => {
+            const ctx = await requireAgencyContext(request, reply, db);
+            if (!ctx) return;
             const { keyword, location = 'India' } = request.body;
 
             try {
                 log.info({ keyword, location }, 'researching keyword');
 
-                // Get search volume and competition
-                const volumeData = await keywordService.estimateSearchVolume(keyword, location);
-
-                // Get SERP results
-                const serpResults = await keywordService.getSERPResults(keyword, location, 20);
+                const [volumeData, serpResults, suggestions] = await Promise.all([
+                    keywordService.estimateSearchVolume(keyword, location),
+                    keywordService.getSERPResults(keyword, location, 20),
+                    keywordService.getKeywordSuggestions(keyword, location, false),
+                ]);
 
                 // Analyze intent
                 const intent = keywordService.analyzeKeywordIntent(keyword);
 
-                // Store keyword in database
+                // Store keyword in database (null = unavailable, never 0-by-default;
+                // collected_at set only for trusted provider metrics, else preserved)
+                const legacyTrusted = (volumeData.source === 'google_ads_keyword_planner' || volumeData.dataSource === 'google_ads_keyword_planner' || volumeData.source === 'google_ads')
+                    && volumeData.isReal === true;
                 const result = await db.query(
-                    `INSERT INTO keywords (keyword, location, search_volume, competition, cpc, difficulty)
-                     VALUES ($1, $2, $3, $4, $5, $6)
+                    `INSERT INTO keywords (keyword, location, search_volume, competition, cpc, difficulty, data_source, is_real, collected_at)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                      ON CONFLICT (keyword, location) DO UPDATE SET
                          search_volume = $3,
                          competition = $4,
                          cpc = $5,
                          difficulty = $6,
+                         data_source = $7,
+                         is_real = $8,
+                         collected_at = COALESCE($9, keywords.collected_at),
                          updated_at = NOW()
                      RETURNING id`,
-                    [keyword, location, volumeData.volume, volumeData.competition, volumeData.cpc, volumeData.difficulty]
+                    [keyword, location, volumeData.volume ?? null, volumeData.competition ?? null, volumeData.cpc ?? null, volumeData.difficulty ?? null, volumeData.source ?? volumeData.dataSource ?? null, volumeData.isReal ?? null, legacyTrusted ? new Date().toISOString() : null]
                 );
 
                 const keywordId = result.rows[0].id;
 
-                // Store competitors
-                for (const serp of serpResults) {
-                    await db.query(
-                        `INSERT INTO competitors (domain, keyword_id, rank_position, url, title, description)
-                         VALUES ($1, $2, $3, $4, $5, $6)
-                         ON CONFLICT (domain, keyword_id) DO UPDATE SET
-                             rank_position = $3,
-                             url = $4,
-                             title = $5,
-                             description = $6,
-                             discovered_at = NOW()`,
-                        [serp.domain, keywordId, serp.position, serp.url, serp.title, serp.description]
-                    );
-                }
-
-                // Get additional keyword suggestions
-                const suggestions = await keywordService.getKeywordSuggestions(keyword, location);
+                await saveCompetitorObservations(db, serpResults, {
+                    keywordId, agencyId: ctx.agencyId, location, searchContext: serpResults.searchContext,
+                });
 
                 return {
                     success: true,
@@ -481,10 +531,15 @@ async function keywordRoutes(fastify, options) {
                         id: keywordId,
                         keyword,
                         location,
-                        searchVolume: volumeData.volume,
-                        competition: volumeData.competition,
-                        cpc: volumeData.cpc,
-                        difficulty: volumeData.difficulty,
+                        searchVolume: volumeData.volume ?? null,
+                        adsCompetition: volumeData.adsCompetition ?? volumeData.competition ?? null,
+                        competition: volumeData.competition ?? null,
+                        cpc: volumeData.cpc ?? null,
+                        cpcBidMidpoint: volumeData.cpcBidMidpoint ?? null,
+                        cpcRange: volumeData.cpcRange ?? null,
+                        difficulty: volumeData.difficulty ?? null,
+                        dataSource: volumeData.source || 'unavailable',
+                        isReal: volumeData.isReal ?? false,
                         relatedSearches: volumeData.relatedSearches || [],
                     },
                     intent: {
@@ -495,12 +550,15 @@ async function keywordRoutes(fastify, options) {
                     relatedKeywords: suggestions.map(s => ({
                         keyword: s.keyword,
                         type: s.type,
-                        volume: s.volume || 0,
-                        competition: s.competition || 'unknown',
-                        cpc: s.cpc || 0,
-                        difficulty: s.difficulty || 0,
+                        volume: s.volume ?? null,
+                        competition: s.competition ?? null,
+                        cpc: s.cpc ?? null,
+                        cpcBidMidpoint: s.cpcBidMidpoint ?? null,
+                        cpcRange: s.cpcRange ?? null,
+                        difficulty: s.difficulty ?? null,
                         intent: s.intent || 'informational',
                         source: s.source,
+                        isReal: s.isReal ?? false,
                     })),
                     competitors: serpResults.map(r => ({
                         domain: r.domain,
@@ -508,7 +566,9 @@ async function keywordRoutes(fastify, options) {
                         url: r.url,
                         title: r.title,
                         description: r.description,
+                        sitelinks: r.sitelinks || [],
                     })),
+                    serpFeatures: serpResults.serpFeatures || null,
                     totalResults: serpResults.length,
                     totalRelated: suggestions.length,
                 };
@@ -566,9 +626,10 @@ async function keywordRoutes(fastify, options) {
             let where = 'c.agency_id = $1';
             if (search) {
                 params.push(`%${search}%`);
-                where += ` AND k.keyword ILIKE ${params.length}`;
+                where += ` AND k.keyword ILIKE $${params.length}`;
             }
 
+            const queryParams = [...params, limit, offset];
             const result = await db.query(
                 `SELECT DISTINCT k.*
                  FROM keywords k
@@ -577,8 +638,8 @@ async function keywordRoutes(fastify, options) {
                  JOIN seo_clients c ON c.id = p.client_id
                  WHERE ${where}
                  ORDER BY k.updated_at DESC
-                 LIMIT ${params.length + 1} OFFSET ${params.length + 2}`,
-                [...params, limit, offset]
+                 LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`,
+                queryParams
             );
 
             const countResult = await db.query(
@@ -616,6 +677,8 @@ async function keywordRoutes(fastify, options) {
             },
         },
         handler: async (request, reply) => {
+            const ctx = await requireAgencyContext(request, reply, db);
+            if (!ctx) return;
             const { seed, location = 'India' } = request.body;
 
             try {
@@ -640,6 +703,8 @@ async function keywordRoutes(fastify, options) {
 
     // ─── Get Related Keywords (Quick) ───
     fastify.get('/api/keywords/related/:keyword', async (request, reply) => {
+        const ctx = await requireAgencyContext(request, reply, db);
+        if (!ctx) return;
         const { keyword } = request.params;
 
         try {
@@ -659,13 +724,64 @@ async function keywordRoutes(fastify, options) {
     // ─── Delete Keyword ───
     fastify.delete('/api/keywords/:id', async (request, reply) => {
         const { id } = request.params;
+        const ctx = await requireAgencyContext(request, reply, db);
+        if (!ctx) return;
 
+        let client;
         try {
-            await db.query('DELETE FROM keywords WHERE id = $1', [id]);
+            client = await (typeof db.getClient === 'function' ? db.getClient() : null);
+            const runner = client || db;
+
+            if (client) await client.query('BEGIN');
+
+            // Check if keyword is linked to any project in this agency
+            const check = await runner.query(
+                `SELECT spk.id
+                 FROM seo_project_keywords spk
+                 JOIN seo_projects p ON p.id = spk.project_id
+                 JOIN seo_clients c ON c.id = p.client_id
+                 WHERE spk.keyword_id = $1 AND c.agency_id = $2
+                 LIMIT 1`,
+                [id, ctx.agencyId]
+            );
+
+            if (!check.rows.length) {
+                if (client) await client.query('ROLLBACK');
+                return reply.code(404).send({ error: 'Keyword not found' });
+            }
+
+            // Remove association from projects belonging to this agency
+            await runner.query(
+                `DELETE FROM seo_project_keywords
+                 WHERE keyword_id = $1 AND project_id IN (
+                     SELECT p.id FROM seo_projects p
+                     JOIN seo_clients c ON c.id = p.client_id
+                     WHERE c.agency_id = $2
+                 )`,
+                [id, ctx.agencyId]
+            );
+
+            // Clean up keyword record only if no other project (across any agency) references it
+            const remaining = await runner.query(
+                'SELECT 1 FROM seo_project_keywords WHERE keyword_id = $1 LIMIT 1',
+                [id]
+            );
+            if (!remaining.rows.length) {
+                await runner.query('DELETE FROM keywords WHERE id = $1', [id]);
+            }
+
+            if (client) await client.query('COMMIT');
             return { success: true, message: 'Keyword deleted' };
         } catch (err) {
-            log.error({ err: err.message }, 'failed to delete keyword');
+            if (client) {
+                try { await client.query('ROLLBACK'); } catch {}
+            }
+            log.error({ err: err.message, id }, 'failed to delete keyword');
             return reply.code(500).send({ error: err.message });
+        } finally {
+            if (client && typeof client.release === 'function') {
+                client.release();
+            }
         }
     });
 
@@ -683,6 +799,8 @@ async function keywordRoutes(fastify, options) {
             },
         },
         handler: async (request, reply) => {
+            const ctx = await requireAgencyContext(request, reply, db);
+            if (!ctx) return;
             const { keywords, method = 'semantic', minSize = 3 } = request.body;
 
             try {

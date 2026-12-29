@@ -11,6 +11,10 @@ function toNumber(value) {
     return Number.isFinite(n) ? n : 0;
 }
 
+function measurement(value) {
+    return value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+}
+
 function classifyInsight(row) {
     const clicks = toNumber(row.clicks);
     const impressions = toNumber(row.impressions);
@@ -20,7 +24,7 @@ function classifyInsight(row) {
     const bounceRate = toNumber(row.bounce_rate);
     const conversions = toNumber(row.conversions);
 
-    if (clicks >= 100 && bounceRate >= 65) {
+    if (row.bounce_rate != null && clicks >= 100 && bounceRate >= 65) {
         return {
             type: 'high_clicks_high_bounce',
             priority: 'high',
@@ -29,7 +33,7 @@ function classifyInsight(row) {
         };
     }
 
-    if (impressions >= 1000 && ctr < 0.02 && avgPosition <= 20) {
+    if (impressions >= 1000 && ctr < 0.02 && avgPosition > 0 && avgPosition <= 20) {
         return {
             type: 'high_impressions_low_ctr',
             priority: 'high',
@@ -38,7 +42,7 @@ function classifyInsight(row) {
         };
     }
 
-    if (clicks >= 50 && sessions >= 50 && conversions === 0) {
+    if (row.conversions != null && clicks >= 50 && sessions >= 50 && conversions === 0) {
         return {
             type: 'ranking_no_conversions',
             priority: 'high',
@@ -78,19 +82,19 @@ function mapCombinedRow(row) {
     return {
         page: row.page_url || row.gsc_page || row.normalized_url,
         normalizedUrl: row.normalized_url,
-        clicks: toNumber(row.clicks),
-        impressions: toNumber(row.impressions),
-        ctr: toNumber(row.ctr),
-        ctrPct: Math.round(toNumber(row.ctr) * 10000) / 100,
-        avgPosition: toNumber(row.avg_position),
-        sessions: toNumber(row.sessions),
-        users: toNumber(row.users),
-        views: toNumber(row.views),
-        bounceRate: toNumber(row.bounce_rate),
-        engagementRate: toNumber(row.engagement_rate),
-        avgSessionDuration: toNumber(row.avg_session_duration),
-        conversions: toNumber(row.conversions),
-        revenue: toNumber(row.revenue),
+        clicks: measurement(row.clicks),
+        impressions: measurement(row.impressions),
+        ctr: measurement(row.ctr),
+        ctrPct: row.ctr == null ? null : Math.round(Number(row.ctr) * 10000) / 100,
+        avgPosition: measurement(row.avg_position),
+        sessions: null,
+        users: null,
+        views: measurement(row.views),
+        bounceRate: null,
+        conversions: null,
+        revenue: null,
+        gscWindow: row.gsc_window,
+        ga4Window: row.ga4_window,
         insightType: insight.type,
         priority: insight.priority,
         insightTitle: insight.title,
@@ -98,126 +102,83 @@ function mapCombinedRow(row) {
     };
 }
 
-async function getPagePerformance(database = db, clientId, { limit = 50 } = {}) {
+const GSC_WINDOW = `
+    SELECT s.site_url, s.date_start, s.date_end
+    FROM gsc_search_analytics s JOIN seo_clients c ON c.id = s.client_id
+    WHERE s.client_id = $1 AND s.site_url = COALESCE(NULLIF(c.gsc_site_url, ''), s.site_url)
+      AND (s.agency_id = c.agency_id OR s.agency_id IS NULL)
+    ORDER BY s.date_end DESC, s.date_start DESC, s.created_at DESC LIMIT 1
+`;
+
+const GA4_WINDOW = `
+    SELECT s.property_id, s.date_start, s.date_end
+    FROM ga4_page_analytics s JOIN seo_clients c ON c.id = s.client_id
+    WHERE s.client_id = $1 AND s.property_id = regexp_replace(TRIM(c.ga4_property_id), '^properties/', '')
+      AND (s.agency_id = c.agency_id OR s.agency_id IS NULL)
+    ORDER BY s.date_end DESC, s.date_start DESC, s.created_at DESC LIMIT 1
+`;
+
+const GSC_METRICS = `
+    SUM(s.clicks) AS clicks,
+    SUM(s.impressions) AS impressions,
+    SUM(s.clicks)::numeric / NULLIF(SUM(s.impressions), 0) AS ctr,
+    SUM(s.position * s.impressions)::numeric / NULLIF(SUM(s.impressions), 0) AS avg_position
+`;
+
+async function getPagePerformance(database = db, clientId, { limit = 50, normalizedUrl = null } = {}) {
     const res = await database.query(
-        `WITH latest_gsc AS (
-            SELECT MAX(date_start) AS date_start FROM gsc_search_analytics WHERE client_id = $1
-         ), gsc_pages AS (
-            SELECT normalized_url,
-                   MAX(page) AS gsc_page,
-                   SUM(clicks) AS clicks,
-                   SUM(impressions) AS impressions,
-                   CASE WHEN SUM(impressions) > 0 THEN SUM(clicks)::numeric / SUM(impressions) ELSE 0 END AS ctr,
-                   CASE WHEN SUM(impressions) > 0 THEN SUM(position * impressions)::numeric / SUM(impressions) ELSE AVG(position) END AS avg_position
-            FROM gsc_search_analytics
-            WHERE client_id = $1
-              AND dimension_type = 'page'
-              AND normalized_url IS NOT NULL
-              AND date_start = (SELECT date_start FROM latest_gsc)
-            GROUP BY normalized_url
-         ), latest_ga4 AS (
-            SELECT MAX(date_start) AS date_start FROM ga4_page_analytics WHERE client_id = $1
+        `WITH latest_gsc AS (${GSC_WINDOW}), latest_ga4 AS (${GA4_WINDOW}),
+         gsc_pages AS (
+            SELECT s.normalized_url, MAX(s.page) AS gsc_page, ${GSC_METRICS},
+                   jsonb_build_object('property', w.site_url, 'start', w.date_start::text,
+                     'end', w.date_end::text) AS gsc_window
+            FROM gsc_search_analytics s JOIN latest_gsc w USING (site_url, date_start, date_end)
+            JOIN seo_clients c ON c.id = s.client_id
+            WHERE s.client_id = $1 AND s.dimension_type = 'page' AND s.normalized_url IS NOT NULL
+              AND (s.agency_id = c.agency_id OR s.agency_id IS NULL)
+              AND ($3::text IS NULL OR s.normalized_url = $3)
+            GROUP BY s.normalized_url, w.site_url, w.date_start, w.date_end
          ), ga4_pages AS (
-            SELECT normalized_url,
-                   MAX(page_url) AS page_url,
-                   SUM(sessions) AS sessions,
-                   SUM(users) AS users,
-                   SUM(views) AS views,
-                   ROUND(AVG(bounce_rate)::numeric, 2) AS bounce_rate,
-                   ROUND(AVG(engagement_rate)::numeric, 2) AS engagement_rate,
-                   ROUND(AVG(avg_session_duration)::numeric, 2) AS avg_session_duration,
-                   SUM(conversions) AS conversions,
-                   SUM(revenue) AS revenue
-            FROM ga4_page_analytics
-            WHERE client_id = $1
-              AND normalized_url IS NOT NULL
-              AND date_start = (SELECT date_start FROM latest_ga4)
-            GROUP BY normalized_url
+            SELECT s.normalized_url, MAX(s.page_url) AS page_url, SUM(s.views) AS views,
+                   jsonb_build_object('property', w.property_id, 'start', w.date_start::text,
+                     'end', w.date_end::text) AS ga4_window
+            FROM ga4_page_analytics s JOIN latest_ga4 w USING (property_id, date_start, date_end)
+            JOIN seo_clients c ON c.id = s.client_id
+            WHERE s.client_id = $1 AND s.normalized_url IS NOT NULL
+              AND (s.agency_id = c.agency_id OR s.agency_id IS NULL)
+              AND ($3::text IS NULL OR s.normalized_url = $3)
+            GROUP BY s.normalized_url, w.property_id, w.date_start, w.date_end
          )
-         SELECT COALESCE(g.normalized_url, a.normalized_url) AS normalized_url,
-                g.gsc_page, a.page_url,
-                COALESCE(g.clicks, 0) AS clicks,
-                COALESCE(g.impressions, 0) AS impressions,
-                COALESCE(g.ctr, 0) AS ctr,
-                COALESCE(g.avg_position, 0) AS avg_position,
-                COALESCE(a.sessions, 0) AS sessions,
-                COALESCE(a.users, 0) AS users,
-                COALESCE(a.views, 0) AS views,
-                COALESCE(a.bounce_rate, 0) AS bounce_rate,
-                COALESCE(a.engagement_rate, 0) AS engagement_rate,
-                COALESCE(a.avg_session_duration, 0) AS avg_session_duration,
-                COALESCE(a.conversions, 0) AS conversions,
-                COALESCE(a.revenue, 0) AS revenue
-         FROM gsc_pages g
-         FULL OUTER JOIN ga4_pages a ON a.normalized_url = g.normalized_url
-         ORDER BY COALESCE(g.clicks, 0) DESC, COALESCE(a.sessions, 0) DESC
-         LIMIT $2`,
-        [clientId, Math.max(1, Math.min(200, Number(limit) || 50))]
+         SELECT COALESCE(g.normalized_url, a.normalized_url) AS normalized_url, g.gsc_page, a.page_url,
+                g.clicks, g.impressions, g.ctr, g.avg_position, g.gsc_window, a.views, a.ga4_window
+         FROM gsc_pages g FULL OUTER JOIN ga4_pages a USING (normalized_url)
+         ORDER BY g.clicks DESC NULLS LAST, a.views DESC NULLS LAST, normalized_url LIMIT $2`,
+        [clientId, Math.max(1, Math.min(200, Number(limit) || 50)), normalizedUrl]
     );
     return res.rows.map(mapCombinedRow);
 }
 
 async function getKeywordPagePerformance(database = db, clientId, { limit = 100 } = {}) {
-    const res = await database.query(
-        `WITH latest_gsc AS (
-            SELECT MAX(date_start) AS date_start FROM gsc_search_analytics WHERE client_id = $1
-         ), latest_ga4 AS (
-            SELECT MAX(date_start) AS date_start FROM ga4_page_analytics WHERE client_id = $1
-         ), ga4_pages AS (
-            SELECT normalized_url,
-                   MAX(page_url) AS page_url,
-                   SUM(sessions) AS sessions,
-                   ROUND(AVG(bounce_rate)::numeric, 2) AS bounce_rate,
-                   ROUND(AVG(avg_session_duration)::numeric, 2) AS avg_session_duration,
-                   SUM(conversions) AS conversions
-            FROM ga4_page_analytics
-            WHERE client_id = $1
-              AND normalized_url IS NOT NULL
-              AND date_start = (SELECT date_start FROM latest_ga4)
-            GROUP BY normalized_url
-         )
-         SELECT g.query,
-                g.page AS gsc_page,
-                g.normalized_url,
-                a.page_url,
-                SUM(g.clicks) AS clicks,
-                SUM(g.impressions) AS impressions,
-                CASE WHEN SUM(g.impressions) > 0 THEN SUM(g.clicks)::numeric / SUM(g.impressions) ELSE 0 END AS ctr,
-                CASE WHEN SUM(g.impressions) > 0 THEN SUM(g.position * g.impressions)::numeric / SUM(g.impressions) ELSE AVG(g.position) END AS avg_position,
-                COALESCE(a.sessions, 0) AS sessions,
-                COALESCE(a.bounce_rate, 0) AS bounce_rate,
-                COALESCE(a.avg_session_duration, 0) AS avg_session_duration,
-                COALESCE(a.conversions, 0) AS conversions
-         FROM gsc_search_analytics g
-         LEFT JOIN ga4_pages a ON a.normalized_url = g.normalized_url
-         WHERE g.client_id = $1
-           AND g.dimension_type = 'query_page'
-           AND g.normalized_url IS NOT NULL
-           AND g.date_start = (SELECT date_start FROM latest_gsc)
-         GROUP BY g.query, g.page, g.normalized_url, a.page_url, a.sessions, a.bounce_rate, a.avg_session_duration, a.conversions
-         ORDER BY clicks DESC, impressions DESC
-         LIMIT $2`,
+    const { rows } = await database.query(
+        `WITH latest_gsc AS (${GSC_WINDOW})
+         SELECT s.query, s.page, s.normalized_url, ${GSC_METRICS}
+         FROM gsc_search_analytics s JOIN latest_gsc w USING (site_url, date_start, date_end)
+         JOIN seo_clients c ON c.id = s.client_id
+         WHERE s.client_id = $1 AND s.dimension_type = 'query_page' AND s.normalized_url IS NOT NULL
+           AND (s.agency_id = c.agency_id OR s.agency_id IS NULL)
+         GROUP BY s.query, s.page, s.normalized_url ORDER BY clicks DESC LIMIT $2`,
         [clientId, Math.max(1, Math.min(300, Number(limit) || 100))]
     );
-
-    return res.rows.map(row => ({
-        keyword: row.query,
-        page: row.page_url || row.gsc_page,
-        normalizedUrl: row.normalized_url,
-        clicks: toNumber(row.clicks),
-        impressions: toNumber(row.impressions),
-        ctrPct: Math.round(toNumber(row.ctr) * 10000) / 100,
-        avgPosition: toNumber(row.avg_position),
-        sessions: toNumber(row.sessions),
-        bounceRate: toNumber(row.bounce_rate),
-        avgSessionDuration: toNumber(row.avg_session_duration),
-        conversions: toNumber(row.conversions),
-        insight: classifyInsight(row),
+    return rows.map(row => ({
+        keyword: row.query, page: row.page,
+        normalizedUrl: row.normalized_url, clicks: measurement(row.clicks), impressions: measurement(row.impressions),
+        ctrPct: row.ctr == null ? null : Math.round(Number(row.ctr) * 10000) / 100,
+        avgPosition: measurement(row.avg_position),
     }));
 }
 
 async function getOpportunities(database = db, clientId, options = {}) {
-    const rows = await getPagePerformance(database, clientId, options);
+    const rows = await getPagePerformance(database, clientId, { ...options, limit: 200 });
     const priorityOrder = { high: 0, medium: 1, low: 2 };
     return rows
         .filter(row => row.insightType !== 'monitor')
@@ -227,58 +188,41 @@ async function getOpportunities(database = db, clientId, options = {}) {
 
 async function getOverview(database = db, clientId) {
     const rows = await getPagePerformance(database, clientId, { limit: 200 });
-    const totals = rows.reduce((acc, row) => {
-        acc.clicks += row.clicks;
-        acc.impressions += row.impressions;
-        acc.sessions += row.sessions;
-        acc.users += row.users;
-        acc.conversions += row.conversions;
-        acc.revenue += row.revenue;
-        if (row.priority === 'high') acc.highPriorityIssues++;
-        return acc;
-    }, { clicks: 0, impressions: 0, sessions: 0, users: 0, conversions: 0, revenue: 0, highPriorityIssues: 0 });
-
+    const sum = key => rows.some(row => row[key] != null)
+        ? rows.reduce((total, row) => total + (row[key] ?? 0), 0) : null;
+    const clicks = sum('clicks');
+    const impressions = sum('impressions');
     return {
-        ...totals,
-        ctrPct: totals.impressions ? Math.round((totals.clicks / totals.impressions) * 10000) / 100 : 0,
+        clicks, impressions, views: sum('views'), sessions: null, conversions: null,
+        ctrPct: impressions > 0 && clicks != null ? Math.round(clicks / impressions * 10000) / 100 : null,
         pagesAnalyzed: rows.length,
+        gscWindow: rows.find(row => row.gscWindow)?.gscWindow || null,
+        ga4Window: rows.find(row => row.ga4Window)?.ga4Window || null,
+        highPriorityIssues: rows.filter(row => row.priority === 'high').length,
         topOpportunities: rows.filter(row => row.priority === 'high').slice(0, 5),
     };
 }
 
-async function createTasksFromOpportunities(database = db, { clientId, projectId, userId, agencyId, limit = 10 }) {
-    const opportunities = await getOpportunities(database, clientId, { limit });
-    const inserted = [];
-
+async function createTasksFromOpportunities(database = db, { clientId, projectId, userId, agencyId, limit = 10, normalizedUrl }) {
+    const opportunities = await getOpportunities(database, clientId, { limit, normalizedUrl });
+    const result = [];
     for (const item of opportunities) {
-        if (!projectId) break;
-        const title = `${item.insightTitle}: ${item.page}`;
-        const exists = await database.query(
-            `SELECT id FROM seo_tasks WHERE project_id = $1 AND LOWER(title) = LOWER($2) LIMIT 1`,
-            [projectId, title]
-        );
-        if (exists.rows.length) continue;
-
-        const res = await database.query(
+        const evidence = JSON.stringify(item);
+        const key = JSON.stringify([item.normalizedUrl, item.insightType]);
+        const { rows } = await database.query(
             `INSERT INTO seo_tasks
-             (user_id, agency_id, client_id, project_id, title, description, category, impact, effort, priority, status, ai_notes)
-             VALUES ($1,$2,$3,$4,$5,$6,'on-page','high','medium',$7,'todo',$8::jsonb)
-             RETURNING *`,
-            [
-                userId,
-                agencyId,
-                clientId,
-                projectId,
-                title,
-                item.recommendedAction,
-                item.priority === 'high' ? 'high' : 'medium',
-                JSON.stringify({ source: 'seo-performance', insightType: item.insightType, page: item.page, normalizedUrl: item.normalizedUrl }),
-            ]
+             (user_id, agency_id, client_id, project_id, title, description, category, impact, effort, priority, status, performance_key, performance_evidence)
+             SELECT $1, c.agency_id, c.id, p.id, $5, $6, 'on-page', 'high', 'medium', $7, 'todo', $8, $9::jsonb
+             FROM seo_projects p JOIN seo_clients c ON c.id = p.client_id
+             WHERE p.id = $4 AND c.id = $3 AND c.agency_id = $2
+             ON CONFLICT (project_id, performance_key) WHERE performance_key IS NOT NULL
+             DO UPDATE SET performance_key = EXCLUDED.performance_key RETURNING id, title`,
+            [userId, agencyId, clientId, projectId, `${item.insightTitle}: ${item.page}`, item.recommendedAction,
+                item.priority, key, evidence]
         );
-        inserted.push(res.rows[0]);
+        result.push(...rows);
     }
-
-    return inserted;
+    return result;
 }
 
 async function createAlertsFromOpportunities(database = db, { clientId, limit = 10 }) {

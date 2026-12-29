@@ -6,13 +6,17 @@
 let activeProjectId = null;
 let activeClientId = null;
 let projectTasks = [];
+let taskSelectionRequest = 0;
 const taskAiCache = new Map();
 
 // ─── Initialize ───
 function initTasksPage() {
+    if (!document.getElementById('taskClientSelect')?.dataset.bound) {
+        document.getElementById('taskClientSelect').dataset.bound = 'true';
+        setupTaskEventListeners();
+        setupDragAndDrop();
+    }
     loadClientsForTasks();
-    setupTaskEventListeners();
-    setupDragAndDrop();
 }
 
 // ─── Event Listeners Setup ───
@@ -24,6 +28,9 @@ function setupTaskEventListeners() {
 
     if (clientSelect) {
         clientSelect.addEventListener('change', async () => {
+            taskSelectionRequest++;
+            window.workspaceContext.set(clientSelect.value, '');
+            closeTaskModal();
             activeClientId = clientSelect.value;
             activeProjectId = null;
             projectSelect.innerHTML = '<option value="">Choose a project...</option>';
@@ -40,6 +47,10 @@ function setupTaskEventListeners() {
 
     if (projectSelect) {
         projectSelect.addEventListener('change', async () => {
+            taskSelectionRequest++;
+            closeTaskModal();
+            clearBoard();
+            window.workspaceContext.set(activeClientId, projectSelect.value);
             activeProjectId = projectSelect.value;
             if (activeProjectId) {
                 autoGenBtn.disabled = false;
@@ -119,47 +130,30 @@ function setupDragAndDrop() {
             
             if (!taskId || !targetStatus) return;
 
-            // Optimistic updates
             const task = projectTasks.find(t => t.id === taskId);
-            if (task && task.status !== targetStatus) {
-                const oldStatus = task.status;
-                task.status = targetStatus;
-                renderBoardTasks(); // Re-render immediately
-                
-                try {
-                    const res = await fetch(`/api/tasks/${taskId}`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ status: targetStatus })
-                    });
-                    
-                    const data = await res.json();
-                    if (!data.success) {
-                        // Rollback
-                        task.status = oldStatus;
-                        renderBoardTasks();
-                        showError(data.error || 'Failed to update task status');
-                    } else {
-                        // Refresh metrics counters
-                        calculateStats();
-                    }
-                } catch (err) {
-                    task.status = oldStatus;
-                    renderBoardTasks();
-                    showError('Network error updating task.');
-                }
-            }
+            if (task && task.status !== targetStatus) await changeTaskStatus(taskId, targetStatus);
         });
     });
 }
 
 // ─── Load Clients ───
 async function loadClientsForTasks() {
+    const request = ++taskSelectionRequest;
+    const clientSelect = document.getElementById('taskClientSelect');
+    const projectSelect = document.getElementById('taskProjectSelect');
+    if (!clientSelect || !projectSelect) return;
+    activeClientId = activeProjectId = null;
+    projectSelect.disabled = true;
+    document.getElementById('autoGenTasksBtn').disabled = true;
+    document.getElementById('addCustomTaskBtn').disabled = true;
+    closeTaskModal();
+    clearBoard();
     try {
+        await window.workspaceContext.ready();
         const res = await fetch('/api/clients');
         const { clients = [] } = await res.json();
-        const select = document.getElementById('taskClientSelect');
-        if (!select) return;
+        const select = clientSelect;
+        if (request !== taskSelectionRequest) return;
         
         select.innerHTML = '<option value="">Choose a client...</option>';
         clients.forEach(c => {
@@ -168,6 +162,20 @@ async function loadClientsForTasks() {
             opt.textContent = `${c.name}${c.website_url ? ' — ' + c.website_url : ''}`;
             select.appendChild(opt);
         });
+        const context = window.workspaceContext.get();
+        select.value = context.clientId;
+        activeClientId = select.value;
+        if (!activeClientId) {
+            projectSelect.innerHTML = '<option value="">Choose a project...</option>';
+            return;
+        }
+        await loadProjectsForTasks(activeClientId);
+        if (request !== taskSelectionRequest) return;
+        projectSelect.value = context.projectId;
+        activeProjectId = projectSelect.value;
+        document.getElementById('autoGenTasksBtn').disabled = !activeProjectId;
+        document.getElementById('addCustomTaskBtn').disabled = !activeProjectId;
+        if (activeProjectId) await loadTasksForProject(activeProjectId);
     } catch (err) {
         console.error('Error loading clients for tasks:', err);
     }
@@ -179,7 +187,7 @@ async function loadProjectsForTasks(clientId) {
         const res = await fetch(`/api/clients/${clientId}/projects`);
         const { projects = [] } = await res.json();
         const select = document.getElementById('taskProjectSelect');
-        if (!select) return;
+        if (!select || clientId !== activeClientId) return;
 
         select.innerHTML = '<option value="">Choose a project...</option>';
         projects.forEach(p => {
@@ -202,6 +210,7 @@ async function loadTasksForProject(projectId) {
         const data = await res.json();
         hideLoading();
 
+        if (projectId !== activeProjectId) return;
         if (data.success) {
             projectTasks = data.tasks || [];
             renderBoardTasks();
@@ -211,6 +220,7 @@ async function loadTasksForProject(projectId) {
         }
     } catch (err) {
         hideLoading();
+        if (projectId !== activeProjectId) return;
         console.error('Error loading project tasks:', err);
         showError('Server error fetching tasks.');
         clearBoard();
@@ -271,6 +281,19 @@ function createTaskCard(task) {
     };
     const catIcon = icons[task.category] || 'fa-tasks';
     const prioLabel = task.priority.toUpperCase();
+    const researchEvidence = task.research_evidence;
+    const keywordEvidence = task.research_keyword_id && researchEvidence
+        ? `<p class="task-card-desc"><strong>Keyword evidence</strong> · ${escapeHtml(researchEvidence.keyword || '')}
+            ${researchEvidence.location ? ' · ' + escapeHtml(researchEvidence.location) : ''}
+            ${researchEvidence.topCompetitorDomain ? '<br>' + escapeHtml(researchEvidence.topCompetitorDomain) +
+                ' at #' + escapeHtml(String(researchEvidence.topCompetitorRank)) +
+                (researchEvidence.competitorCheckedAt ? ' · ' + escapeHtml(researchEvidence.competitorCheckedAt.slice(0, 10)) : '') : ''}
+        </p>` : '';
+    const findingCheckBadge = task.technical_issue_key
+        ? `<span class="task-badge task-badge-finding ${task.finding_status === 'not_detected' ? 'is-not-detected' : task.finding_status === 'still_detected' ? 'is-still-detected' : 'is-pending'}" title="A site recheck is separate from the task's work status.">
+            Latest audit: ${task.finding_status === 'not_detected' ? 'Not detected' : task.finding_status === 'still_detected' ? 'Still detected' : task.finding_status === 'unverified' ? 'Unverified' : 'Not rechecked'}${task.finding_checked_at ? ` · ${formatTaskDate(task.finding_checked_at)}` : ''}
+        </span>`
+        : '';
 
     // Setup action buttons for status movement
     let moveStatusBtn = '';
@@ -290,6 +313,20 @@ function createTaskCard(task) {
             </button>
         </div>
         <p class="task-card-desc">${escapeHtml(task.description || '')}</p>
+        <p class="task-card-desc">${task.assigned_email ? 'Assigned to ' + escapeHtml(task.assigned_email) : 'Unassigned'}</p>
+        ${task.completed_at ? `<p class="task-card-desc">Completed ${formatTaskDate(task.completed_at)}</p>` : ''}
+        ${task.pagespeed_evidence ? `<p class="task-card-desc"><strong>${escapeHtml(task.pagespeed_evidence.source)}</strong>
+            · ${escapeHtml(task.pagespeed_evidence.scope)}
+            · ${escapeHtml(task.pagespeed_evidence.value == null
+                ? `${task.pagespeed_evidence.savingsMs} ms estimated savings`
+                : `p75 ${task.pagespeed_evidence.value}${task.pagespeed_evidence.unit === 'ms' ? ' ms' : ''}`)}
+        </p>` : ''}
+        ${keywordEvidence}
+        ${task.performance_evidence?.gscWindow ? `<p class="task-card-desc"><strong>Search Console evidence</strong>
+            · ${escapeHtml(String(task.performance_evidence.clicks ?? 'Unavailable'))} clicks
+            · ${escapeHtml(String(task.performance_evidence.impressions ?? 'Unavailable'))} impressions
+            · ${escapeHtml(task.performance_evidence.gscWindow.start)} to ${escapeHtml(task.performance_evidence.gscWindow.end)}
+        </p>` : ''}
         ${renderSavedTaskAiNotes(task)}
         <div class="task-badges">
             <span class="task-badge task-badge-cat">
@@ -304,6 +341,14 @@ function createTaskCard(task) {
             <span class="task-badge task-badge-effort-${task.effort}">
                 Effort: ${escapeHtml(task.effort)}
             </span>
+            ${findingCheckBadge}
+            ${task.pagespeed_check_id ? `<span class="task-badge">PageSpeed check #${Number(task.pagespeed_check_id)}</span>` : ''}
+            ${task.technical_audit_id ? `<span class="task-badge">Technical audit #${Number(task.technical_audit_id)}</span>` : ''}
+            ${task.automation_schedule_id ? '<span class="task-badge">Scheduled report recovery</span>' : ''}
+            ${task.content_brief_id ? '<span class="task-badge">Content brief</span>' : ''}
+            ${task.markup_validation_id ? `<span class="task-badge">Markup validation #${Number(task.markup_validation_id)}</span>` : ''}
+            ${task.onpage_audit_id ? `<span class="task-badge">On-page audit #${Number(task.onpage_audit_id)}</span>` : ''}
+            ${task.rank_alert_id ? '<span class="task-badge">Rank alert</span>' : ''}
         </div>
         <div class="task-card-footer">
             <span class="task-card-date">${formatTaskDate(task.created_at)}</span>
@@ -343,6 +388,8 @@ async function changeTaskStatus(id, newStatus) {
             renderBoardTasks();
             showError(data.error || 'Failed to update task status');
         } else {
+            Object.assign(task, data.task);
+            renderBoardTasks();
             calculateStats();
         }
     } catch (err) {
@@ -379,7 +426,7 @@ async function deleteTask(id) {
 }
 
 // ─── Add/Edit Task Modal Handling ───
-function openTaskModal(task = null) {
+async function openTaskModal(task = null) {
     const modal = document.getElementById('taskModal');
     const form = document.getElementById('taskForm');
     const titleEl = document.getElementById('taskModalTitle');
@@ -405,7 +452,26 @@ function openTaskModal(task = null) {
         document.getElementById('taskFormStatus').value = 'todo';
     }
 
+    const assignee = document.getElementById('taskFormAssignee');
+    assignee.replaceChildren(new Option('Unassigned', ''));
+    assignee.disabled = true;
+    const projectId = activeProjectId;
     modal.classList.add('active');
+    try {
+        const response = await fetch(`/api/projects/${projectId}/task-assignees`);
+        if (!response.ok) throw new Error('Could not load eligible assignees');
+        const { assignees } = await response.json();
+        if (activeProjectId !== projectId || !modal.classList.contains('active') ||
+            document.getElementById('taskFormId').value !== (task?.id || '')) return;
+        for (const member of assignees) assignee.add(new Option(member.email, member.id));
+        if (task?.assigned_to && !assignees.some(member => member.id === task.assigned_to)) {
+            assignee.add(new Option(task.assigned_email || 'Current assignee', task.assigned_to));
+        }
+        assignee.value = task?.assigned_to || '';
+        assignee.disabled = false;
+    } catch (error) {
+        if (activeProjectId === projectId && modal.classList.contains('active')) showError(error.message);
+    }
 }
 
 function closeTaskModal() {
@@ -428,6 +494,8 @@ async function saveTask(event) {
         status: document.getElementById('taskFormStatus').value
     };
 
+    const assignee = document.getElementById('taskFormAssignee');
+    if (!assignee.disabled) taskData[id ? 'assigned_to' : 'assignedTo'] = assignee.value || null;
     const isEdit = !!id;
     const url = isEdit ? `/api/tasks/${id}` : '/api/tasks';
     const method = isEdit ? 'PUT' : 'POST';
@@ -447,7 +515,7 @@ async function saveTask(event) {
         hideLoading();
 
         if (data.success) {
-            showSuccess(isEdit ? 'Task updated' : 'Task added successfully');
+            showSuccess(data.duplicate ? 'This project already has a task with that title.' : isEdit ? 'Task updated' : 'Task added successfully');
             closeTaskModal();
             await loadTasksForProject(activeProjectId);
         } else {

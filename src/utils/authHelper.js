@@ -29,10 +29,9 @@ async function getAgencyContext(request, db) {
     const userId = getUserId(request);
     if (!userId) return null;
 
-    // Check session cache first
-    const cached = request.session?.get('agencyContext');
-    if (cached && cached.userId === userId) {
-        return cached;
+    // Check request-level memoization (scoped to this single HTTP request)
+    if (request._agencyContext && request._agencyContext.userId === userId) {
+        return request._agencyContext;
     }
 
     try {
@@ -45,7 +44,15 @@ async function getAgencyContext(request, db) {
             [userId]
         );
 
-        if (!result.rows.length) return null;
+        if (!result.rows.length) {
+            // Clean up any stale session data if present without invalidating entire session
+            try {
+                if (request.session?.get('agencyContext')) {
+                    request.session.set('agencyContext', null);
+                }
+            } catch {}
+            return null;
+        }
 
         const ctx = {
             userId,
@@ -53,12 +60,15 @@ async function getAgencyContext(request, db) {
             role: result.rows[0].role,
         };
 
-        // Cache in session for this request cycle
+        // Cache on request object for this request cycle only
+        request._agencyContext = ctx;
+
+        // Clean up legacy session cookie cache if present without destroying user session
         try {
-            request.session?.set('agencyContext', ctx);
-        } catch (cacheErr) {
-            log.debug({ err: cacheErr.message, userId }, 'session cache write failed — session may be read-only');
-        }
+            if (request.session?.get('agencyContext')) {
+                request.session.set('agencyContext', null);
+            }
+        } catch {}
 
         return ctx;
     } catch (err) {
@@ -77,10 +87,27 @@ async function getAgencyContext(request, db) {
  * @param {string[]} allowedRoles - e.g. ['owner', 'manager']
  * @returns {object|null} { userId, agencyId, role } or null
  */
-async function requireRole(request, db, allowedRoles = []) {
+async function requireRole(request, arg2, arg3, arg4) {
+    let reply = null;
+    let db = arg2;
+    let allowedRoles = arg3 || [];
+
+    // Support both requireRole(request, db, roles) and requireRole(request, reply, db, roles)
+    if (arg2 && (typeof arg2.status === 'function' || typeof arg2.code === 'function')) {
+        reply = arg2;
+        db = arg3;
+        allowedRoles = arg4 || [];
+    }
+
     const ctx = await getAgencyContext(request, db);
-    if (!ctx) return null;
-    if (allowedRoles.length > 0 && !allowedRoles.includes(ctx.role)) return null;
+    if (!ctx) {
+        if (reply) sendUnauthorized(reply);
+        return null;
+    }
+    if (allowedRoles.length > 0 && !allowedRoles.includes(ctx.role)) {
+        if (reply) reply.code(403).send({ error: 'Access denied' });
+        return null;
+    }
     return ctx;
 }
 

@@ -6,13 +6,13 @@
                         <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;">
                             <div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center;">
                                 <div class="form-group" style="margin: 0; min-width: 200px;">
-                                    <label style="font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Select Client</label>
+                                    <label style="font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;" for="taskClientSelect">Select Client</label>
                                     <select id="taskClientSelect" style="width: 100%; height: 40px;">
                                         <option value="">Choose a client...</option>
                                     </select>
                                 </div>
                                 <div class="form-group" style="margin: 0; min-width: 200px;">
-                                    <label style="font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Select Project</label>
+                                    <label style="font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;" for="taskProjectSelect">Select Project</label>
                                     <select id="taskProjectSelect" style="width: 100%; height: 40px;" disabled>
                                         <option value="">Choose a project...</option>
                                     </select>
@@ -27,6 +27,11 @@
                                 </button>
                             </div>
                         </div>
+                    </div>
+
+                    <div class="ed-project-handoffs">
+                        <button type="button" class="btn btn-outline" data-page="project-dashboard">Review project evidence</button>
+                        <button type="button" class="btn btn-outline" data-page="reports">Draft client report</button>
                     </div>
 
                     <!-- Task Statistics Summary cards -->

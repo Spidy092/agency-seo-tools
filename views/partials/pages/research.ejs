@@ -1,7 +1,7 @@
 <div class="page" id="page-research">
                 <div class="research-container">
                     <div class="research-form card">
-                        <h3>Keyword Research</h3>
+                        <h2>Keyword Research</h2>
                         <p class="header-hint" style="margin:-4px 0 16px;">Enter a keyword, choose location, then research. Numbers use tabular mono for comparison.</p>
                         <div class="form-group">
                             <label for="keywordInput">Enter keyword</label>
@@ -91,10 +91,15 @@
                                         <p class="ed-eyebrow">Measured signal</p>
                                         <h2 id="keywordOverviewTitle">Keyword overview</h2>
                                     </div>
-                                    <span class="ed-source-tag">Serper + Keyword Planner</span>
+                                    <span class="ed-source-tag" id="researchSource"></span>
+                                </div>
+                                <div class="card-body ed-project-handoffs" id="researchTaskActions" hidden>
+                                    <button type="button" class="btn btn-primary" id="researchCreateTask">Plan target page</button>
+                                    <button type="button" class="btn btn-outline" data-page="competitors">Review project competitors</button>
+                                    <button type="button" class="btn btn-outline" data-page="tasks">Open project tasks</button>
                                 </div>
                                 <div class="ed-signal-grid" style="grid-template-columns: repeat(4,1fr); gap:0; border-bottom:1px solid var(--ed-line);">
-                                    <div class="ed-signal-card" style="border:0; border-right:1px solid var(--ed-line); border-radius:0; min-height:118px; box-shadow:none;"><div class="ed-source-tag">Volume</div><div class="ed-signal-value" id="searchVolume" style="font-size:26px; margin-top:18px;">-</div><div class="ed-label" style="margin-top:6px;">Monthly searches</div></div>
+                                    <div class="ed-signal-card" style="border:0; border-right:1px solid var(--ed-line); border-radius:0; min-height:118px; box-shadow:none;"><div class="ed-source-tag">Volume</div><div class="ed-signal-value" id="searchVolume" style="font-size:26px; margin-top:18px;">-</div><div class="ed-label" style="margin-top:6px;">Approximate monthly searches</div></div>
                                     <div class="ed-signal-card" style="border:0; border-right:1px solid var(--ed-line); border-radius:0; min-height:118px; box-shadow:none;"><div class="ed-source-tag">Opportunity</div><div class="ed-signal-value" id="opportunityScore" style="font-size:26px; margin-top:18px;">-</div><div class="ed-label" style="margin-top:6px;">0–100 score</div></div>
                                     <div class="ed-signal-card" style="border:0; border-right:1px solid var(--ed-line); border-radius:0; min-height:118px; box-shadow:none;"><div class="ed-source-tag">Competition</div><div class="ed-signal-value" id="competition" style="font-size:26px; margin-top:18px;">-</div><div class="ed-label" style="margin-top:6px;">Low / Med / High</div></div>
                                     <div class="ed-signal-card" style="border:0; border-radius:0; min-height:118px; box-shadow:none;"><div class="ed-source-tag">Difficulty</div><div class="ed-signal-value" id="difficulty" style="font-size:26px; margin-top:18px;">-</div><div class="ed-label" style="margin-top:6px;">0–100</div></div>

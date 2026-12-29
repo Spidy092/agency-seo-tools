@@ -92,6 +92,7 @@ const commandPages = [
 document.addEventListener('DOMContentLoaded', () => {
     initSidebarGroups();
     initSidebarCollapse();
+    initWorkspaceSwitcher();
     initCommandPalette();
     initDarkMode();
     initNavigation();
@@ -141,6 +142,7 @@ function initSidebarGroups() {
         const isCollapsedInit = group.classList.contains('collapsed');
         if (items) {
             items.style.maxHeight = isCollapsedInit ? '0px' : items.scrollHeight + 'px';
+            items.inert = isCollapsedInit;
         }
         header.setAttribute('aria-expanded', String(!isCollapsedInit));
         header.addEventListener('click', () => {
@@ -149,6 +151,7 @@ function initSidebarGroups() {
             header.setAttribute('aria-expanded', String(!willCollapse));
             const list = group.querySelector('.nav-group-items');
             if (list) {
+                list.inert = willCollapse;
                 if (group.classList.contains('collapsed')) {
                     list.style.maxHeight = '0px';
                 } else {
@@ -213,6 +216,240 @@ function initSidebarCollapse() {
         btn.setAttribute('aria-expanded', String(!willCollapse));
         btn.setAttribute('aria-label', willCollapse ? 'Expand sidebar' : 'Collapse sidebar');
     });
+}
+
+// ─── Workspace Switcher ───
+let currentWorkspaceState = { type: 'agency', id: null, name: 'Agency workspace' };
+
+function initWorkspaceSwitcher() {
+    const wrapper = $('#workspaceSwitcherWrapper');
+    const switcherBtn = $('#workspaceSwitcherBtn');
+    const dropdown = $('#workspaceDropdownMenu');
+    const agencyNameEl = $('#wsAgencyName');
+    const agencyRoleEl = $('#wsCurrentRole');
+    const clientsListEl = $('#wsClientsList');
+    const searchWrap = $('#wsSearchWrap');
+    const searchInput = $('#wsClientSearchInput');
+    const agencyItem = $('#wsAgencyItem');
+    const addClientBtn = $('#wsAddClientBtn');
+    const switcherText = $('#workspaceSwitcherText');
+    const switcherMark = $('#workspaceSwitcherMark');
+
+    if (!switcherBtn || !dropdown) return;
+
+    let clientsCache = [];
+    let agencyInfo = null;
+
+    function getInitials(name) {
+        if (!name) return 'ED';
+        const parts = name.trim().split(/\s+/);
+        if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+        return name.slice(0, 2).toUpperCase();
+    }
+
+    function toggleDropdown(forceState) {
+        const isCurrentlyOpen = dropdown.style.display !== 'none';
+        const shouldOpen = forceState !== undefined ? forceState : !isCurrentlyOpen;
+
+        if (shouldOpen) {
+            dropdown.style.display = 'flex';
+            switcherBtn.setAttribute('aria-expanded', 'true');
+            loadWorkspaceData();
+        } else {
+            dropdown.style.display = 'none';
+            switcherBtn.setAttribute('aria-expanded', 'false');
+            if (searchInput) searchInput.value = '';
+        }
+    }
+
+    async function loadWorkspaceData() {
+        // 1. Fetch agency info if not loaded
+        try {
+            if (!agencyInfo) {
+                const res = await fetch(`${API_BASE}/api/agency/current`);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.agency) {
+                        agencyInfo = data.agency;
+                        if (agencyNameEl) agencyNameEl.textContent = agencyInfo.name || 'Agency workspace';
+                        if (agencyRoleEl) agencyRoleEl.textContent = data.role ? data.role.toUpperCase() : 'AGENCY';
+                        if (currentWorkspaceState.type === 'agency' && agencyInfo.name) {
+                            currentWorkspaceState.name = agencyInfo.name;
+                            updateSwitcherButton();
+                        }
+                    }
+                }
+            }
+        } catch (err) {
+            if (agencyNameEl) agencyNameEl.textContent = 'Agency workspace';
+        }
+
+        // 2. Fetch clients
+        try {
+            const res = await fetch(`${API_BASE}/api/clients`);
+            if (res.ok) {
+                const data = await res.json();
+                clientsCache = data.clients || [];
+                syncWorkspaceSwitcher(window.workspaceContext.get());
+            }
+        } catch (err) {
+            if (clientsListEl) {
+                clientsListEl.innerHTML = '<div class="ed-ws-empty"><small>Could not load clients</small></div>';
+            }
+        }
+    }
+
+    function renderClientsInDropdown(clients) {
+        if (!clientsListEl) return;
+
+        if (searchWrap) {
+            searchWrap.style.display = clients.length >= 4 ? 'flex' : 'none';
+        }
+
+        if (!clients.length) {
+            clientsListEl.innerHTML = `
+                <div class="ed-ws-empty">
+                    <small>No client workspaces yet</small>
+                </div>
+            `;
+            return;
+        }
+
+        const filterVal = (searchInput?.value || '').toLowerCase().trim();
+        const filtered = filterVal
+            ? clients.filter(c => c.name.toLowerCase().includes(filterVal) || (c.industry && c.industry.toLowerCase().includes(filterVal)))
+            : clients;
+
+        if (!filtered.length) {
+            clientsListEl.innerHTML = '<div class="ed-ws-empty"><small>No matching clients</small></div>';
+            return;
+        }
+
+        clientsListEl.innerHTML = filtered.map(c => {
+            const isActive = currentWorkspaceState.type === 'client' && currentWorkspaceState.id === c.id;
+            const initials = getInitials(c.name);
+            return `
+                <button type="button" class="ed-ws-item ${isActive ? 'active' : ''}" role="menuitem" data-client-id="${c.id}" data-client-name="${escapeHtml(c.name)}">
+                    <span class="ed-ws-icon client">${escapeHtml(initials)}</span>
+                    <div class="ed-ws-details">
+                        <strong>${escapeHtml(c.name)}</strong>
+                        <small>${escapeHtml(c.industry || (c.project_count ? `${c.project_count} projects` : 'Client workspace'))}</small>
+                    </div>
+                    <i class="fas fa-check ed-ws-active-check" aria-hidden="true"></i>
+                </button>
+            `;
+        }).join('');
+
+        // Attach click listeners to client items
+        clientsListEl.querySelectorAll('.ed-ws-item[data-client-id]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const clientId = btn.dataset.clientId;
+                const clientName = btn.dataset.clientName;
+                switchWorkspace('client', clientId, clientName);
+            });
+        });
+    }
+
+    function updateSwitcherButton() {
+        if (currentWorkspaceState.type === 'agency') {
+            if (switcherMark) {
+                switcherMark.textContent = 'ED';
+                switcherMark.style.background = 'var(--ed-copper)';
+            }
+            if (switcherText) {
+                switcherText.innerHTML = `<strong>${escapeHtml(currentWorkspaceState.name || 'Agency workspace')}</strong><small>All clients</small>`;
+            }
+            if (agencyItem) agencyItem.classList.add('active');
+        } else {
+            const initials = getInitials(currentWorkspaceState.name);
+            if (switcherMark) {
+                switcherMark.textContent = initials;
+                switcherMark.style.background = 'var(--ed-green)';
+            }
+            if (switcherText) {
+                switcherText.innerHTML = `<strong>${escapeHtml(currentWorkspaceState.name)}</strong><small>Client workspace</small>`;
+            }
+            if (agencyItem) agencyItem.classList.remove('active');
+        }
+    }
+
+    function syncWorkspaceSwitcher({ clientId, clientName }) {
+        const client = clientsCache.find(row => row.id === clientId) || (clientName && { id: clientId, name: clientName });
+        currentWorkspaceState = client
+            ? { type: 'client', id: client.id, name: client.name }
+            : { type: 'agency', id: null, name: agencyInfo?.name || 'Agency workspace' };
+        updateSwitcherButton();
+        renderClientsInDropdown(clientsCache);
+    }
+
+    window.addEventListener('workspace-context-selected', event => syncWorkspaceSwitcher(event.detail));
+
+    async function switchWorkspace(type, id) {
+        await window.workspaceContext.ready({ refresh: true });
+        const previous = window.workspaceContext.get();
+        window.workspaceContext.set(type === 'client' ? id : '', previous.clientId === id ? previous.projectId : '');
+        toggleDropdown(false);
+        navigateTo(type === 'client' ? 'clients' : 'dashboard');
+    }
+
+    // Toggle on switcher button click
+    switcherBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleDropdown();
+    });
+
+    // Close on click outside
+    document.addEventListener('click', (e) => {
+        if (dropdown.style.display !== 'none' && !wrapper?.contains(e.target)) {
+            toggleDropdown(false);
+        }
+    });
+
+    // Close on Escape key
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && dropdown.style.display !== 'none') {
+            toggleDropdown(false);
+            switcherBtn.focus();
+        }
+    });
+
+    // Agency overview option
+    agencyItem?.addEventListener('click', () => {
+        switchWorkspace('agency');
+    });
+
+    // Add new client button
+    addClientBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleDropdown(false);
+        navigateTo('clients');
+        // Reset client wizard to step 1
+        const idInput = $('#clientIdInput');
+        if (idInput) idInput.value = '';
+        const nameInput = $('#clientNameInput');
+        if (nameInput) {
+            nameInput.value = '';
+            nameInput.focus();
+        }
+        $('#clientWebsiteInput') && ($('#clientWebsiteInput').value = '');
+        $('#clientIndustryInput') && ($('#clientIndustryInput').value = '');
+        $('#clientLocationsInput') && ($('#clientLocationsInput').value = '');
+        $('#clientCompetitorsInput') && ($('#clientCompetitorsInput').value = '');
+        $('#clientServicesInput') && ($('#clientServicesInput').value = '');
+        $('#clientAudienceInput') && ($('#clientAudienceInput').value = '');
+        $('#clientGoalsInput') && ($('#clientGoalsInput').value = '');
+    });
+
+    // Client search filter input
+    searchInput?.addEventListener('input', () => {
+        renderClientsInDropdown(clientsCache);
+    });
+
+    // Expose for external calls
+    window.switchWorkspace = switchWorkspace;
+    window.refreshWorkspaceSwitcher = loadWorkspaceData;
 }
 
 // ─── Mobile Sidebar ───
@@ -496,9 +733,21 @@ function initNavigation() {
         });
     });
 
+    // Delegated data-page handler for dashboard and generic CTA buttons
+    document.addEventListener('click', (e) => {
+        const target = e.target.closest('[data-page]');
+        if (!target || target.closest('.nav-item') || target.closest('.view-all') || target.classList.contains('pg-btn')) return;
+        const page = target.dataset.page;
+        if (page) {
+            e.preventDefault();
+            navigateTo(page);
+        }
+    });
+
     // Logout button handler
     $$('.logout-button').forEach(btn => {
         btn.addEventListener('click', () => {
+            window.workspaceContext.set();
             window.location.href = '/logout';
         });
     });
@@ -513,7 +762,14 @@ function initNavigation() {
     });
 }
 
+window.addEventListener('workspace-context-change', () => {
+    if (['project-dashboard', 'tasks', 'technical', 'reports', 'research', 'competitors', 'tracking', 'alerts', 'seo-performance', 'onpage', 'page-speed'].includes(currentPage)) navigateTo(currentPage, true);
+});
+
 function navigateTo(page, isPopState = false) {
+    if (currentPage === 'competitors' && page !== currentPage) {
+        $('#competitorAnalysisModal')?.classList.remove('active');
+    }
     if (currentPage !== page) {
         currentPage = page;
         if (!isPopState) {
@@ -523,7 +779,10 @@ function navigateTo(page, isPopState = false) {
     
     // Update nav
     $$('.nav-item').forEach(item => {
-        item.classList.toggle('active', item.dataset.page === page);
+        const active = item.dataset.page === page;
+        item.classList.toggle('active', active);
+        if (active) item.setAttribute('aria-current', 'page');
+        else item.removeAttribute('aria-current');
     });
 
     // Ensure parent group is expanded
@@ -532,8 +791,12 @@ function navigateTo(page, isPopState = false) {
         const group = activeItem.closest('.nav-group');
         if (group && group.classList.contains('collapsed')) {
             group.classList.remove('collapsed');
+            group.querySelector('.nav-group-header')?.setAttribute('aria-expanded', 'true');
             const items = group.querySelector('.nav-group-items');
-            if (items) items.style.maxHeight = items.scrollHeight + 'px';
+            if (items) {
+                items.inert = false;
+                items.style.maxHeight = items.scrollHeight + 'px';
+            }
         }
     }
 
@@ -587,8 +850,13 @@ function navigateTo(page, isPopState = false) {
     // Close mobile sidebar
     const sidebar = $('.sidebar');
     const overlay = $('#sidebarOverlay');
-    if (sidebar) sidebar.classList.remove('active');
-    if (overlay) overlay.classList.remove('active');
+    const mobileMenuWasOpen = sidebar?.classList.contains('active');
+    sidebar?.classList.remove('active');
+    overlay?.classList.remove('active');
+    overlay?.setAttribute('aria-hidden', 'true');
+    document.getElementById('main-content')?.removeAttribute('inert');
+    document.getElementById('menuToggle')?.setAttribute('aria-expanded', 'false');
+    if (mobileMenuWasOpen) document.getElementById('pageTitle')?.focus();
 
     // Load page data
     switch (page) {
@@ -600,16 +868,16 @@ function navigateTo(page, isPopState = false) {
         case 'competitors': loadCompetitorProjectFilters().then(() => loadTopCompetitors()); break;
         case 'tracking': initRankTrackingPage(); break;
         case 'alerts': loadAlertProjectFilters().then(() => loadAlerts()); break;
-        case 'onpage': break;
+        case 'onpage': if (typeof initOnPageProjects === 'function') initOnPageProjects(); break;
         case 'page-optimization': initPageOptimization(); break;
-        case 'page-speed': break;
-        case 'technical': break;
+        case 'page-speed': if (typeof applyPageSpeedWorkspace === 'function') applyPageSpeedWorkspace(); break;
+        case 'technical': if (typeof applyTechnicalWorkspace === 'function') applyTechnicalWorkspace(); break;
         case 'gsc': initGscPage(); break;
         case 'seo-performance': if (typeof initSeoPerformancePage === 'function') initSeoPerformancePage(); break;
         case 'search-visibility': if (typeof initSearchVisibilityPage === 'function') initSearchVisibilityPage(); break;
         case 'humanizer': loadHumanizerHistory(); break;
         case 'content-brief': if (typeof initContentBriefPage === 'function') initContentBriefPage(); break;
-        case 'reports': if (typeof loadSavedReports === 'function') loadSavedReports(); break;
+        case 'reports': if (typeof loadSavedReports === 'function') { loadSavedReports(); loadClients(); } break;
         case 'tasks': if (typeof initTasksPage === 'function') initTasksPage(); break;
         case 'agency-settings': if (typeof loadAgencySettingsPage === 'function') loadAgencySettingsPage(); break;
         case 'agency-members': if (typeof loadAgencyMembersPage === 'function') loadAgencyMembersPage(); break;
@@ -1054,7 +1322,12 @@ function wrapWithErrorHandling(fn, container, options = {}) {
 
 // ─── Content Humanizer ───
 $('#humanizeBtn')?.addEventListener('click', async () => {
+    if (!$('#humanizerAiConsent')?.checked) {
+        showError('Confirm AI processing or choose Edit locally.');
+        return;
+    }
     const text = $('#humanizerInput')?.value.trim();
+    const briefId = window.editorialWorkspace?.briefId();
     const mode = $('#humanizerMode')?.value || 'standard';
     const tone = $('#humanizerTone')?.value || 'natural';
     const audience = $('#humanizerAudience')?.value.trim() || '';
@@ -1077,6 +1350,7 @@ $('#humanizeBtn')?.addEventListener('click', async () => {
             method: 'POST',
             body: JSON.stringify({
                 text,
+                briefId: briefId || undefined,
                 mode,
                 tone,
                 audience,
@@ -1096,6 +1370,7 @@ $('#humanizeBtn')?.addEventListener('click', async () => {
             return;
         }
 
+        if (text !== $('#humanizerInput').value.trim() || briefId !== window.editorialWorkspace?.briefId()) return;
         renderHumanizerResult(data.result);
         loadHumanizerHistory();
         showSuccess('Draft refined. Review the flags before publishing.');
@@ -1138,7 +1413,9 @@ function renderHumanizerResult(result) {
     $('#humanizerReadability').textContent = `${capitalize(result.refinedAnalysis?.readability?.label || 'unknown')} (${result.refinedAnalysis?.readability?.score || 0})`;
     $('#humanizerWarningsCount').textContent = result.verification?.warnings?.length || 0;
     $('#humanizerSummary').textContent = result.summary || '';
+    window.renderAiUsage('humanizerAiUsage', result.aiUsage);
     $('#humanizerOutput').value = result.refinedText || '';
+    window.editorialWorkspace?.setReview(result.editorialFindings || []);
 
     if ($('#humanizerDiffContainer').style.display === 'block') {
         renderDiffView();
@@ -1181,6 +1458,7 @@ function applyAlternativeHumanizerText(index) {
     const option = humanizerAlternativesCache[index];
     if (!option) return;
     $('#humanizerOutput').value = option.text;
+    $('#humanizerOutput').dispatchEvent(new Event('input'));
     showSuccess('Alternative loaded into the output box.');
 }
 
@@ -1259,9 +1537,11 @@ function loadHumanizerHistoryItem(index) {
     $('#humanizerMaxChange').value = item.max_change || 'balanced';
     if ($('#humanizerTargetLength')) $('#humanizerTargetLength').value = item.target_length || '';
     $('#humanizerSummary').textContent = item.summary || 'Loaded from history';
+    window.renderAiUsage('humanizerAiUsage', item.verification?.aiUsage);
     $('#humanizerChanges').innerHTML = '<span class="text-muted">Loaded from saved history.</span>';
     $('#humanizerWarnings').innerHTML = '<div class="recommendation-item" style="background:#eff6ff;color:#1d4ed8;"><i class="fas fa-clock-rotate-left"></i><span>Loaded a previous rewrite result.</span></div>';
     $('#humanizerResults').style.display = 'block';
+    window.editorialWorkspace?.restore(item);
     showSuccess('Loaded rewrite from history.');
 }
 
@@ -1394,7 +1674,7 @@ function renderRecentAlerts(alerts) {
                 <i class="fas ${getAlertIcon(alert.alert_type)}"></i>
             </div>
             <div class="alert-content">
-                <div class="alert-message">${alert.message}</div>
+                <div class="alert-message">${escapeHtml(alert.message)}</div>
                 <div class="alert-time">${formatTimeAgo(alert.created_at)}</div>
             </div>
         </div>
@@ -1538,6 +1818,7 @@ $('#researchBtn')?.addEventListener('click', async () => {
         return;
     }
 
+    const requestId = ++researchRequestId;
     // Get options
     const projectId = $('#researchProjectSelect')?.value || '';
 
@@ -1556,6 +1837,8 @@ $('#researchBtn')?.addEventListener('click', async () => {
             body: JSON.stringify({ keyword, location, ...options }),
         });
 
+        if (requestId !== researchRequestId || ($('#researchProjectSelect')?.value || '') !== projectId) return;
+        researchTaskContext = projectId && data.id ? { projectId, keywordId: data.id } : null;
         currentKeyword = data.keyword;
         latestResearchLocation = location;
         latestResearchData = data;
@@ -1577,21 +1860,46 @@ function renderAdvancedResearchResults(data) {
         return;
     }
 
-    // Metrics
-    $('#searchVolume').textContent = formatNumber(data.metrics.searchVolume || 0);
-    $('#opportunityScore').textContent = (data.metrics.opportunityScore || 0) + '/100';
-    $('#opportunityScore').style.color = data.metrics.opportunityScore >= 70 ? '#10b981' : data.metrics.opportunityScore >= 40 ? '#f59e0b' : '#ef4444';
-    
-    const compClass = data.metrics.competition === 'high' ? 'danger' : data.metrics.competition === 'medium' ? 'warning' : 'success';
-    $('#competition').textContent = (data.metrics.competition || 'unknown').toUpperCase();
-    $('#competition').className = `metric-value badge-${compClass}`;
-    $('#difficulty').textContent = `${data.metrics.difficulty || 0}%`;
+    const source = $('#researchSource');
+    if (source) source.textContent = [
+        data.searchContext?.provider ? `Search sample: ${data.searchContext.provider}` : 'Search provider unavailable',
+        `Volume: ${data.metrics.dataSource || 'unavailable'}`,
+    ].join(' · ');
+    const taskActions = $('#researchTaskActions');
+    if (taskActions) taskActions.hidden = !researchTaskContext;
+    const taskButton = $('#researchCreateTask');
+    if (taskButton) {
+        taskButton.disabled = false;
+        taskButton.textContent = 'Plan target page';
+    }
 
-    // CPC Range
-    if (data.metrics.cpc) {
-        const min = data.metrics.cpc.range?.min || 0;
-        const max = data.metrics.cpc.range?.max || 0;
-        $('#cpcRange').textContent = `$${min} - $${max}`;
+    // Metrics (null = unavailable, never 0-by-default)
+    $('#searchVolume').textContent = data.metrics.searchVolume ?? 'Unavailable';
+    const oppScore = data.metrics.opportunityScore;
+    $('#opportunityScore').textContent = oppScore === null || oppScore === undefined ? 'Unavailable' : `${oppScore}/100`;
+    $('#opportunityScore').style.color = oppScore === null || oppScore === undefined ? '' : oppScore >= 70 ? '#10b981' : oppScore >= 40 ? '#f59e0b' : '#ef4444';
+
+    const compClass = data.metrics.competition === 'high' ? 'danger' : data.metrics.competition === 'medium' ? 'warning' : data.metrics.competition === 'low' ? 'success' : '';
+    const adsComp = data.metrics.adsCompetition || data.metrics.competition;
+    $('#competition').textContent = adsComp ? `${String(adsComp).toUpperCase()} (Ads)` : 'UNAVAILABLE';
+    $('#competition').className = `metric-value badge-${compClass}`;
+    const diffVal = data.metrics.difficulty;
+    $('#difficulty').textContent = diffVal === null || diffVal === undefined ? 'Unavailable' : `${diffVal}%`;
+
+    // Bid range (Google Ads top-of-page bids only; actual average CPC unavailable)
+    if (data.metrics.cpc && (data.metrics.cpc.range || data.metrics.cpc.bidMidpoint !== null)) {
+        const range = data.metrics.cpc.range;
+        const mid = data.metrics.cpc.bidMidpoint;
+        if (range && (range.low !== null || range.high !== null)) {
+            $('#cpcRange').textContent = `$${range.low ?? '—'} - $${range.high ?? '—'} (bid range)`;
+        } else if (mid !== null && mid !== undefined) {
+            $('#cpcRange').textContent = `$${mid} (bid midpoint)`;
+        } else {
+            $('#cpcRange').textContent = 'Unavailable';
+        }
+    } else {
+        const cpcEl = $('#cpcRange');
+        if (cpcEl) cpcEl.textContent = 'Unavailable';
     }
 
     // Location Display
@@ -1610,8 +1918,8 @@ function renderAdvancedResearchResults(data) {
     if (data.intent) {
         $('#intentSection').style.display = 'block';
         const intentColors = {
-            informational: '#3b82f6',
-            navigational: '#8b5cf6',
+            informational: 'var(--ed-muted)',
+            navigational: 'var(--ed-copper)',
             commercial: '#f59e0b',
             transactional: '#10b981'
         };
@@ -1808,8 +2116,8 @@ function renderRelatedKeywordsTable(page = 1) {
     const chunk = PG.related.data.slice(start, end);
     
     const intentColors = {
-        informational: '#3b82f6',
-        navigational: '#8b5cf6',
+        informational: 'var(--ed-muted)',
+        navigational: 'var(--ed-copper)',
         commercial: '#f59e0b',
         transactional: '#10b981'
     };
@@ -1873,13 +2181,17 @@ function getSelectedRelatedKeywords() {
 
 function getRelatedKeywordPayload({ selectedOnly = true } = {}) {
     const source = selectedOnly ? getSelectedRelatedKeywords() : PG.related.data;
+    const toNullNumber = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
     return source.map(item => ({
         keyword: item.keyword,
-        volume: Number(item.volume || 0),
-        competition: item.competition || 'unknown',
-        cpc: Number(item.cpc || 0),
-        difficulty: Number(item.difficulty || 0),
-        intent: item.intent || 'informational',
+        // Preserve null (unavailable); 0 passes through only when explicitly measured.
+        volume: toNullNumber(item.volume),
+        competition: item.competition ?? null,
+        cpc: toNullNumber(item.cpc ?? item.cpcBidMidpoint),
+        difficulty: toNullNumber(item.difficulty),
+        source: item.source || item.dataSource || null,
+        isReal: item.isReal ?? null,
+        intent: item.intent?.primary || item.intent || 'informational',
         priorityScore: Number(item.opportunityScore || item.priorityScore || 0),
     }));
 }
@@ -2075,9 +2387,11 @@ function showCompetitorAnalysis(analysis, position) {
     // Word count progress (target ~1500 words)
     const wordPct = Math.min(100, Math.round((analysis.content.wordCount / 1500) * 100));
 
-    // DA label
-    const daValue = analysis.domainAuthority;
-    const isEstimatedDA = daValue <= 50;
+    // OpenPageRank label (own provider metric, native 0–10 scale) — null means
+    // unavailable, never estimated.
+    const daValue = analysis.domainAuthority ?? analysis.openPageRank ?? null;
+    const daUnavailable = daValue === null || daValue === undefined;
+    const daLabel = daUnavailable ? 'Unavailable' : `${daValue} / 10`;
 
     // SEO data
     const seo = analysis.seo || {};
@@ -2113,9 +2427,9 @@ function showCompetitorAnalysis(analysis, position) {
             <!-- Stats Grid -->
             <div class="stats-grid">
                 <div class="stat-box">
-                    <span class="label">Domain Authority</span>
-                    <span class="value ${isEstimatedDA ? 'estimated' : ''}">${daValue}</span>
-                    ${isEstimatedDA ? '<span class="sublabel">estimated</span>' : ''}
+                    <span class="label">OpenPageRank authority</span>
+                    <span class="value">${daLabel}</span>
+                    ${daUnavailable ? '<span class="sublabel">unavailable — connect OpenPageRank</span>' : '<span class="sublabel">OpenPageRank · not Semrush</span>'}
                 </div>
                 <div class="stat-box">
                     <span class="label">Word Count</span>
@@ -2266,7 +2580,10 @@ $$('.modal-close').forEach(btn => {
 });
 
 // ─── Competitors Page ─── (paginated via /api/competitors/top)
+let competitorRequestId = 0;
 async function loadTopCompetitors(page = 1) {
+    const requestId = ++competitorRequestId;
+    renderTopCompetitors([]);
     PG.competitors.page = page;
     const offset = (page - 1) * PG.competitors.perPage;
     try {
@@ -2275,6 +2592,7 @@ async function loadTopCompetitors(page = 1) {
             ? `/api/projects/${encodeURIComponent(projectId)}/competitors?limit=${PG.competitors.perPage}&offset=${offset}`
             : `/api/competitors/top?limit=${PG.competitors.perPage}&offset=${offset}`;
         const data = await api(endpoint);
+        if (requestId !== competitorRequestId) return;
         PG.competitors.total = data.total || 0;
         renderTopCompetitors(data.competitors || []);
         renderPagination('topCompetitorsPagination', PG.competitors, loadTopCompetitors);
@@ -2292,20 +2610,26 @@ function renderTopCompetitors(competitors) {
 
     tbody.innerHTML = competitors.map(comp => `
         <tr>
-            <td class="domain">${comp.domain}</td>
+            <td class="domain">${escapeHtml(comp.domain)}</td>
             <td>${comp.keyword_overlap || comp.keyword_count || 0}</td>
             <td>#${Math.round(comp.avg_position)}</td>
             <td>#${comp.best_position}</td>
             <td>
-                <button class="btn btn-sm btn-outline" onclick="viewCompetitorDetail('${comp.domain}')">
+                <button class="btn btn-sm btn-outline" data-competitor="${escapeHtml(comp.domain)}">
                     <i class="fas fa-eye"></i> View
                 </button>
             </td>
         </tr>
     `).join('');
+    tbody.querySelectorAll('[data-competitor]').forEach(button => {
+        button.addEventListener('click', () => viewCompetitorDetail(button.dataset.competitor));
+    });
 }
 
+let competitorDetailRequestId = 0;
 async function viewCompetitorDetail(domain) {
+    const detailRequestId = ++competitorDetailRequestId;
+    const projectId = $('#competitorProjectSelect')?.value || '';
     // Use the competitor analysis modal for displaying details
     const modal = $('#competitorAnalysisModal');
     const content = $('#competitorAnalysisContent');
@@ -2322,9 +2646,11 @@ async function viewCompetitorDetail(domain) {
     modal.classList.add('active');
 
     try {
-        const response = await fetch(`${API_BASE}/api/competitors/${domain}`);
+        const params = projectId ? '?' + new URLSearchParams({ projectId }) : '';
+        const response = await fetch(`${API_BASE}/api/competitors/${encodeURIComponent(domain)}${params}`);
         const data = await response.json();
 
+        if (detailRequestId !== competitorDetailRequestId || ($('#competitorProjectSelect')?.value || '') !== projectId || !modal.classList.contains('active')) return;
         if (data.error) throw new Error(data.error);
 
         const rankings = data.rankings || [];
@@ -2332,18 +2658,18 @@ async function viewCompetitorDetail(domain) {
         content.innerHTML = `
             <div class="analysis-detail">
                 <div class="modal-domain-header">
-                    <h4>${domain}</h4>
+                    <h4>${escapeHtml(domain)}</h4>
                 </div>
                 <div class="stats-grid" style="grid-template-columns: 1fr 1fr; gap:14px; margin-bottom:20px;">
                     <div class="stat-box">
-                        <span class="label">Domain Authority</span>
-                        <span class="value">${data.domainAuthority}</span>
-                        <span class="sublabel">estimated</span>
+                        <span class="label">OpenPageRank (0–10)</span>
+                        <span class="value">${data.openPageRank ?? data.domainAuthority ?? 'Unavailable'}</span>
+                        <span class="sublabel">${(data.openPageRank ?? data.domainAuthority) === null || (data.openPageRank ?? data.domainAuthority) === undefined ? 'unavailable — connect OpenPageRank' : 'OpenPageRank · not Semrush'}</span>
                     </div>
                     <div class="stat-box">
-                        <span class="label">Total Keywords</span>
-                        <span class="value">${data.totalKeywords}</span>
-                        <span class="sublabel">ranked for</span>
+                        <span class="label">Observed Keywords</span>
+                        <span class="value">${data.observedKeywordCount ?? data.totalKeywords}</span>
+                        <span class="sublabel">sampled set only</span>
                     </div>
                 </div>
 
@@ -2354,15 +2680,17 @@ async function viewCompetitorDetail(domain) {
                             <tr>
                                 <th>Keyword</th>
                                 <th>#</th>
-                                <th>Volume</th>
+                                <th>Approx. volume</th>
+                                ${projectId ? '<th>Project task</th>' : ''}
                             </tr>
                         </thead>
                         <tbody>
                             ${rankings.map(r => `
                                 <tr>
-                                    <td><strong>${r.keyword}</strong></td>
+                                    <td><strong>${escapeHtml(r.keyword)}</strong></td>
                                     <td><span class="badge badge-${r.rank_position <= 3 ? 'low' : r.rank_position <= 10 ? 'medium' : 'high'}">#${r.rank_position}</span></td>
-                                    <td>${formatNumber(r.search_volume)}</td>
+                                    <td>${r.search_volume == null ? 'Unavailable' : formatNumber(r.search_volume)}</td>
+                                    ${projectId ? `<td><button type="button" class="btn btn-sm btn-outline" data-competitor-keyword="${escapeHtml(String(r.keyword_id))}">Plan target page</button></td>` : ''}
                                 </tr>
                             `).join('')}
                         </tbody>
@@ -2370,7 +2698,11 @@ async function viewCompetitorDetail(domain) {
                 ` : '<p class="text-center text-muted">No tracked keywords yet. Research keywords to see rankings here.</p>'}
             </div>
         `;
+        content.querySelectorAll('[data-competitor-keyword]').forEach(button => {
+            button.addEventListener('click', () => queueKeywordTask(projectId, button.dataset.competitorKeyword, 'research', button));
+        });
     } catch (err) {
+        if (detailRequestId !== competitorDetailRequestId) return;
         console.error('Failed to load competitor detail:', err);
         content.innerHTML = `
             <div class="modal-error">
@@ -2595,9 +2927,9 @@ function renderComparisonGrid(comparison) {
             icon: 'fa-globe',
             mine: scores.domainAuthority?.mine,
             theirs: scores.domainAuthority?.competitor,
-            max: 100,
+            max: 10,
             format: 'number',
-            hint: 'Domain authority (higher = more trust)',
+            hint: 'OpenPageRank 0–10 (higher = stronger link authority; unavailable when not collected)',
         },
         {
             label: 'SEO Score',
@@ -2915,7 +3247,7 @@ function renderConfidenceSection(comp) {
     const tone = overallTone(score);
 
     const factorRows = [
-        ['Domain Authority', breakdown.domainAuthority, 'DA points'],
+        ['OpenPageRank (0–10)', breakdown.domainAuthority, 'pts'],
         ['Content Length', breakdown.contentLength, 'words'],
         ['SEO Score', breakdown.seoScore, 'pts'],
         ['Entity Coverage', breakdown.entityCoverage, '%'],
@@ -3137,18 +3469,25 @@ function renderPageSpeedSection(ps) {
 function renderBenchmarksSection(benchmarks, comparison) {
     const myPage = comparison.myPage || {};
     const wc = benchmarks.wordCount || {};
-    const da = benchmarks.domainAuthority || {};
+    const opr = benchmarks.openPageRank || benchmarks.domainAuthority || {};
     const il = benchmarks.internalLinks || {};
+    const oprCoverage = benchmarks.openPageRank?.coverage || 'OpenPageRank 0–10 scale';
 
     const compareRow = (label, myVal, avg, unit) => {
-        const diff = (myVal || 0) - (avg || 0);
+        if (myVal === null || myVal === undefined || avg === null || avg === undefined) {
+            return `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);">
+                <span style="font-size:13px;color:var(--text);">${label}</span>
+                <span style="font-size:13px;color:var(--text-muted);">Unavailable</span>
+            </div>`;
+        }
+        const diff = myVal - avg;
         const color = diff >= 0 ? 'var(--secondary)' : 'var(--danger)';
         const sign = diff >= 0 ? '+' : '';
         return `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);">
             <span style="font-size:13px;color:var(--text);">${label}</span>
             <span style="font-size:13px;">
-                <strong>${(myVal || 0).toLocaleString()}</strong> ${unit}
-                <span style="color:${color};margin-left:8px;font-weight:600;">(${sign}${Math.round(diff)} vs avg)</span>
+                <strong>${myVal.toLocaleString()}</strong> ${unit}
+                <span style="color:${color};margin-left:8px;font-weight:600;">(${sign}${Math.round(diff * 10) / 10} vs avg)</span>
             </span>
         </div>`;
     };
@@ -3160,11 +3499,11 @@ function renderBenchmarksSection(benchmarks, comparison) {
         </div>
         <div class="card-body">
             ${compareRow('Word Count', myPage.wordCount, wc.average, 'words')}
-            ${compareRow('Domain Authority', comparison.scores?.domainAuthority?.mine, da.average, 'DA')}
+            ${compareRow('OpenPageRank (0–10)', comparison.scores?.domainAuthority?.mine, opr.average, '')}
             ${compareRow('Internal Links', myPage.internalLinks, il.average, 'links')}
             <div style="margin-top:12px;padding:10px;background:var(--bg);border-radius:8px;font-size:12px;color:var(--text-muted);">
                 <strong>Benchmark data:</strong> Based on ${benchmarks.count || 0} top-ranking competitors.
-                Median word count: ${wc.median || 0} | Median DA: ${da.median || 0}
+                Median word count: ${wc.median || 0} | Median OpenPageRank: ${opr.median ?? 'Unavailable'} (${oprCoverage})
             </div>
         </div>
     </div>`;
@@ -3192,20 +3531,52 @@ async function loadProjectOptions(selectId, { includeAllLabel = 'All projects' }
 }
 
 async function initRankTrackingPage() {
-    await loadProjectOptions('rankProjectSelect');
+    await restoreRankProject('rankProjectSelect');
     await loadTrackedDomains();
     await loadRankSetupChecklist();
 }
 
 async function loadCompetitorProjectFilters() {
+    await window.workspaceContext.ready();
     await loadProjectOptions('competitorProjectSelect');
+    const select = $('#competitorProjectSelect');
+    const projectId = window.workspaceContext.get().projectId;
+    if (select && select.value !== projectId) {
+        competitorDetailRequestId++;
+        $('#competitorAnalysisModal')?.classList.remove('active');
+        select.value = projectId;
+    }
+}
+
+function changeCompetitorProject() {
+    const projectId = $('#competitorProjectSelect').value;
+    window.workspaceContext.set(projectId ? '' : window.workspaceContext.get().clientId, projectId);
+    $('#competitorAnalysisModal')?.classList.remove('active');
+    loadTopCompetitors();
+}
+
+async function restoreRankProject(selectId) {
+    await window.workspaceContext.ready();
+    await loadProjectOptions(selectId);
+    document.getElementById(selectId).value = window.workspaceContext.get().projectId;
+}
+
+function rememberRankProject(selectId) {
+    const projectId = document.getElementById(selectId).value;
+    window.workspaceContext.set(projectId ? '' : window.workspaceContext.get().clientId, projectId);
 }
 
 async function loadAlertProjectFilters() {
-    await loadProjectOptions('alertProjectSelect');
+    await restoreRankProject('alertProjectSelect');
+}
+
+function changeAlertProject() {
+    rememberRankProject('alertProjectSelect');
+    loadAlerts(1);
 }
 
 async function handleRankProjectChange() {
+    rememberRankProject('rankProjectSelect');
     const selected = document.getElementById('rankProjectSelect');
     const btn = document.getElementById('checkProjectRankingsBtn');
     if (btn) btn.disabled = !selected?.value;
@@ -3441,6 +3812,7 @@ async function loadCurrentRankings(page = 1) {
     try {
         const res = await fetch(`${API_BASE}/api/rankings/current?limit=${PG.history.perPage}${domainParam}${projectParam}&offset=${offset}`);
         const data = await res.json();
+        if (($("#rankProjectSelect")?.value || "") !== projectFilter) return;
         PG.history.total = data.total || 0;
         renderCurrentRankings(data.rankings || []);
         renderPagination('rankHistoryPagination', PG.history, loadCurrentRankings);
@@ -3597,11 +3969,14 @@ async function viewDomainRankings(domain) {
 }
 
 // ─── Alerts Page (paginated) ───
+let alertListRequest = 0;
 async function loadAlerts(page = 1) {
+    const requestId = ++alertListRequest;
+    $("#alertsListFull").replaceChildren();
     PG.alerts.page = page;
     const offset = (page - 1) * PG.alerts.perPage;
     try {
-        const activeFilter = document.querySelector('.filter-btn.active')?.dataset.filter || 'all';
+        const activeFilter = document.querySelector('#page-alerts .filter-btn.active')?.dataset.filter || 'all';
         const unreadParam = activeFilter === 'unread' ? '&unreadOnly=true' : '';
         const typeParam = (activeFilter !== 'all' && activeFilter !== 'unread') ? `&type=${activeFilter}` : '';
         const projectId = document.getElementById('alertProjectSelect')?.value || '';
@@ -3609,6 +3984,7 @@ async function loadAlerts(page = 1) {
 
         const res = await fetch(`${API_BASE}/api/alerts?limit=${PG.alerts.perPage}&offset=${offset}${unreadParam}${typeParam}${projectParam}`);
         const data = await res.json();
+        if (requestId !== alertListRequest || ($("#alertProjectSelect")?.value || "") !== projectId) return;
         PG.alerts.total = data.total || 0;
 
         renderAlerts(data.alerts || [], activeFilter);
@@ -3645,15 +4021,19 @@ function renderAlerts(alerts, activeFilter = 'all') {
                 <i class="fas ${getAlertIcon(alert.alert_type)}"></i>
             </div>
             <div class="alert-content">
-                <div class="alert-message">${alert.message}</div>
+                <div class="alert-message">${escapeHtml(alert.message)}</div>
                 <div class="alert-meta">
                     <span class="alert-time">${formatTimeAgo(alert.created_at)}</span>
-                    ${alert.keyword ? `<span class="alert-keyword">📍 ${alert.keyword}</span>` : ''}
-                    ${alert.domain ? `<span class="alert-domain">${alert.domain}</span>` : ''}
+                    ${alert.keyword ? `<span class="alert-keyword">📍 ${escapeHtml(alert.keyword)}</span>` : ''}
+                    ${alert.domain ? `<span class="alert-domain">${escapeHtml(alert.domain)}</span>` : ''}
                     ${alert.project_name ? `<span class="alert-domain">${escapeHtml(alert.project_name)}</span>` : ''}
                     ${alert.severity ? `<span class="badge">${escapeHtml(alert.severity)}</span>` : ''}
+                    ${alert.metadata?.searchContext?.provider ? `<span class="alert-domain">${escapeHtml(alert.metadata.searchContext.provider)} · checked depth ${escapeHtml(String(alert.metadata.searchContext.coveredDepth ?? 'unknown'))}</span>` : ''}
                 </div>
             </div>
+            ${alert.project_id && alert.keyword_id && alert.client_id
+                ? `<button type="button" class="btn btn-sm btn-outline" data-rank-alert-task="${Number(alert.id)}">${alert.task_id ? 'Open task' : 'Create task'}</button>`
+                : ''}
             ${!alert.is_read ? `
                 <button class="btn btn-sm btn-outline" onclick="markAlertRead(${alert.id})" title="Mark as read">
                     <i class="fas fa-check"></i>
@@ -3661,6 +4041,23 @@ function renderAlerts(alerts, activeFilter = 'all') {
             ` : ''}
         </div>
     `).join('');
+    container.querySelectorAll('[data-rank-alert-task]').forEach(button => {
+        const alert = filtered.find(row => String(row.id) === button.dataset.rankAlertTask);
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+                if (!alert.task_id) {
+                    const result = await api(`/api/alerts/${alert.id}/task`, { method: 'POST', body: '{}' });
+                    if (!result.success) throw new Error(result.error || 'Could not create alert task');
+                }
+                window.workspaceContext.set(alert.client_id, alert.project_id);
+                navigateTo('tasks');
+            } catch (err) {
+                showError(err.message || 'Could not open alert task');
+                button.disabled = false;
+            }
+        });
+    });
 }
 
 // Filter alerts — reload from server
@@ -3749,10 +4146,16 @@ function renderPagination(containerId, pg, loadFn) {
 
 // ─── Helpers ───
 function formatNumber(num) {
+    if (num === null || num === undefined || num === '') return '—';
     if (!num) return '0';
     if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M';
     if (num >= 1000) return (num / 1000).toFixed(1) + 'K';
     return num.toString();
+}
+
+function formatMetricValue(num) {
+    if (num === null || num === undefined || num === '') return 'Unavailable';
+    return formatNumber(num);
 }
 
 function formatTimeAgo(dateStr) {
@@ -3917,7 +4320,12 @@ async function deleteTrackedDomain(domain) {
 $('#saveClientBtn')?.addEventListener('click', saveSeoClient);
 $('#saveProjectBtn')?.addEventListener('click', saveSeoProject);
 $('#refreshClientsBtn')?.addEventListener('click', loadClientWorkspace);
-$('#projectClientSelect')?.addEventListener('change', () => loadClientProjects($('#projectClientSelect').value));
+$('#projectClientSelect')?.addEventListener('change', () => {
+    const clientId = $('#projectClientSelect').value;
+    const current = window.workspaceContext.get();
+    window.workspaceContext.set(clientId, current.clientId === clientId ? current.projectId : '');
+    loadClientProjects(clientId);
+});
 
 async function loadClientWorkspace() {
     await loadSeoClients();
@@ -3930,8 +4338,10 @@ async function loadSeoClients() {
         seoClientsCache = data.clients || [];
         renderSeoClients(seoClientsCache);
         populateClientSelect();
+        window.refreshWorkspaceSwitcher?.();
 
-        const selectedClientId = $('#projectClientSelect')?.value || seoClientsCache[0]?.id || '';
+        await window.workspaceContext.ready({ refresh: true });
+        const selectedClientId = window.workspaceContext.get().clientId || $('#projectClientSelect')?.value || seoClientsCache[0]?.id || '';
         if (selectedClientId) {
             $('#projectClientSelect').value = selectedClientId;
             await loadClientProjects(selectedClientId);
@@ -4182,18 +4592,63 @@ async function loadClientProjects(clientId) {
     }
 }
 
+let researchRequestId = 0;
+let researchTaskContext = null;
+
+function resetResearchResults() {
+    researchRequestId++;
+    researchTaskContext = null;
+    latestResearchData = null;
+    currentKeyword = null;
+    selectedRelatedKeywordKeys.clear();
+    $('#researchResults').style.display = 'none';
+}
+
+async function queueKeywordTask(projectId, keywordId, kind, button) {
+    const label = button.textContent;
+    button.disabled = true;
+    try {
+        await api(`/api/projects/${encodeURIComponent(projectId)}/keywords/${encodeURIComponent(keywordId)}/task`, {
+            method: 'POST',
+            body: JSON.stringify({ kind }),
+        });
+        showSuccess('Task is available in the selected project');
+        button.textContent = 'Task added';
+    } catch (err) {
+        showError(err.message || 'Could not create task');
+        button.disabled = false;
+        button.textContent = label;
+    }
+}
+
+$('#researchCreateTask')?.addEventListener('click', event => {
+    if (!researchTaskContext) return;
+    const { projectId, keywordId } = researchTaskContext;
+    queueKeywordTask(projectId, keywordId, 'research', event.currentTarget);
+});
+
 async function loadResearchProjects() {
     const select = $('#researchProjectSelect');
     if (!select) return;
 
     try {
+        await window.workspaceContext.ready();
         const data = await api('/api/projects');
         seoProjectsCache = data.projects || [];
-        const current = select.value;
+        const previous = select.value;
+        const current = window.workspaceContext.get().projectId;
         select.innerHTML = '<option value="">Do not attach to project</option>' + seoProjectsCache.map(project => `
             <option value="${project.id}">${escapeHtml(project.client_name)} · ${escapeHtml(project.name)}</option>
         `).join('');
         if (current && seoProjectsCache.some(project => project.id === current)) select.value = current;
+        if (previous !== select.value) resetResearchResults();
+        if (!select.dataset.bound) {
+            select.dataset.bound = 'true';
+            select.addEventListener('change', () => {
+                window.workspaceContext.set(select.value ? '' : window.workspaceContext.get().clientId, select.value);
+                resetResearchResults();
+            });
+        }
     } catch (err) {
         console.error('Failed to load research projects:', err);
     }
@@ -4707,6 +5162,10 @@ function initToneAdjusters() {
             btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Adjusting...';
 
             try {
+                if (!$('#humanizerAiConsent')?.checked) {
+                    showError('Confirm AI processing before adjusting tone.');
+                    return;
+                }
                 const data = await api('/api/content/humanize/adjust', {
                     method: 'POST',
                     body: JSON.stringify({ text, adjustment })
@@ -4714,6 +5173,8 @@ function initToneAdjusters() {
 
                 if (data.success && data.result?.refinedText) {
                     output.value = data.result.refinedText;
+                    output.dispatchEvent(new Event('input'));
+                    window.renderAiUsage('humanizerAiUsage', data.result.aiUsage);
                     showSuccess('Tone adjusted successfully.');
                     if ($('#humanizerDiffContainer').style.display === 'block') {
                         renderDiffView();

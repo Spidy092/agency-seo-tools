@@ -1,5 +1,3 @@
-/* global afterEach */
-
 vi.mock('axios');
 vi.mock('../../src/utils/logger', () => ({
     createLogger: () => ({
@@ -53,7 +51,7 @@ describe('OpenSERP fallback', () => {
 
         const results = await keywordService.getSERPResults('seo tools', 'Whitefield', 10);
 
-        expect(results).toEqual([
+        expect([...results]).toEqual([
             {
                 position: 2,
                 url: 'https://example.com/page',
@@ -65,6 +63,14 @@ describe('OpenSERP fallback', () => {
                 features: [{ type: 'people_also_ask' }],
             },
         ]);
+        // Executed-request context is attached for observation evidence.
+        expect(results.searchContext).toMatchObject({
+            provider: 'openserp',
+            location: 'Whitefield',
+            language: 'en',
+            engine: 'google,bing',
+            depth: 10,
+        });
         expect(axios.get).toHaveBeenCalledWith(
             'http://127.0.0.1:7000/mega/search',
             expect.objectContaining({

@@ -1,4 +1,4 @@
-FROM node:20-alpine
+FROM node:24-bookworm-slim
 
 # Create app directory
 WORKDIR /usr/src/app
@@ -19,7 +19,7 @@ EXPOSE 8080
 USER node
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8080/health || exit 1
+  CMD node -e 'fetch("http://127.0.0.1:" + process.env.PORT + "/health/ready").then(response => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))'
 
 # Command to run the application
-CMD [ "npm", "start" ]
+CMD ["node", "index.js"]

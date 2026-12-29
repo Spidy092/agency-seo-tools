@@ -174,4 +174,4 @@ async function getSourceHealth(db, agencyId, { now = new Date() } = {}) {
     }, now);
 }
 
-module.exports = { buildSourceHealth, classifySourceStatus, getSourceHealth, normalizeSourceRow };
+module.exports = { SOURCE_DEFINITIONS, buildSourceHealth, classifySourceStatus, getSourceHealth, normalizeSourceRow };

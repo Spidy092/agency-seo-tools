@@ -1,6 +1,6 @@
-const axios = require('axios');
+const { runAiWorkflow } = require('../utils/aiWorkflow');
+const { editorialInstructions } = require('./editorialReview');
 const cheerio = require('cheerio');
-const config = require('../config');
 const { resilientLlmRequest } = require('../utils/aiHelper');
 const { createLogger } = require('../utils/logger');
 
@@ -99,7 +99,6 @@ const EXPRESSIVE_MARKERS = [
     'because of this',
 ];
 
-const TARGET_AI_DETECTION_PERCENT = 10;
 
 const AI_PATTERN_RULES = [
     { label: 'inflated significance language', regex: /\b(?:testament to|transformative potential|pivotal moment|crucial role|vital role|rich cultural heritage|enduring legacy)\b/gi, weight: 7 },
@@ -160,7 +159,7 @@ const MAX_CHANGE_GUIDANCE = {
 - You may reorder clauses within a sentence, merge short choppy sentences, or split long ones for rhythm.
 - Keep the same paragraph-to-paragraph flow as the source; do not add or remove whole ideas.
 - Aim for a natural middle ground: noticeably rewritten, but still clearly the same piece of writing.`,
-    strong: `Strong change level: fully rewrite for maximum naturalness and detector evasion.
+    strong: `Strong change level: fully rewrite for clarity and fidelity to the author’s voice.
 - Freely restructure paragraphs, reorder supporting points, and vary sentence architecture as long as the facts, keywords, and meaning survive.
 - Prioritize burstiness and natural voice over staying close to the original phrasing.
 - It is fine for very little of the original wording to survive, as long as nothing factual is lost.`,
@@ -600,12 +599,8 @@ function verifyRefinement(originalText, refinedText, preserveKeywords, targetLen
         warnings.push(`Still contains stiff phrasing: ${remainingRoboticPhrases.join(', ')}`);
     }
 
-    if (refinedAnalysis.estimatedAiDetectionPercent > TARGET_AI_DETECTION_PERCENT) {
-        warnings.push('Estimated AI detection is ' + refinedAnalysis.estimatedAiDetectionPercent + '%. Target is ' + TARGET_AI_DETECTION_PERCENT + '% or lower.');
-    }
-
     if (refinedAnalysis.aiPatternMatches.length > 0) {
-        warnings.push('Detector-risk patterns remain: ' + refinedAnalysis.aiPatternMatches.map(item => item.label).join(', '));
+        warnings.push('Style patterns to review: ' + refinedAnalysis.aiPatternMatches.map(item => item.label).join(', '));
     }
 
     if (/[—–]/.test(refinedText)) {
@@ -686,7 +681,7 @@ Instructions:
    - Pronouns or references that no longer clearly point back to something in the text (left dangling by restructuring).
    - Punctuation errors introduced by the rewrite.
    - Only report grammar issues caused by the rewrite itself, not stylistic choices.
-3. Determine if the draft is obviously AI-generated or still contains stiff, unnatural phrasing.
+3. Identify stiff or unnatural phrasing that interferes with the reader’s understanding.
 4. List the specific tells/phrases that need correction, and separately list any grammar/coherence issues found.
 
 Return ONLY a valid JSON object with the following shape:
@@ -698,43 +693,23 @@ Return ONLY a valid JSON object with the following shape:
 `;
     try {
         const response = await resilientLlmRequest({
+            systemPrompt: editorialInstructions,
             prompt,
             expectJson: true,
-            timeoutMs: 15000
+            timeoutMs: 15000,
+            maxTokens: 500,
+            stage: 'editorial-audit',
+            validateOutput: value => Array.isArray(value?.lingeringTells) && Array.isArray(value?.grammarIssues),
         });
         const parsed = parseModelResponse(response);
         return {
-            isObviouslyAi: !!parsed?.isObviouslyAi,
+            isObviouslyAi: Boolean(parsed?.lingeringTells?.length),
             lingeringTells: Array.isArray(parsed?.lingeringTells) ? parsed.lingeringTells : [],
             grammarIssues: Array.isArray(parsed?.grammarIssues) ? parsed.grammarIssues : []
         };
     } catch (err) {
         log.warn({ err: err.message }, 'LLM audit pass failed, skipping');
         return { isObviouslyAi: false, lingeringTells: [], grammarIssues: [] };
-    }
-}
-
-async function crossCheckAiDetector(text) {
-    const { key, url } = config.apis.aiDetector || {};
-    if (!key || !url) {
-        return null;
-    }
-
-    try {
-        const response = await axios.post(
-            url,
-            { text },
-            {
-                headers: { Authorization: `Bearer ${key}` },
-                timeout: 10000,
-            }
-        );
-
-        const score = Number(response.data?.score);
-        return Number.isFinite(score) ? Math.max(0, Math.min(100, Math.round(score))) : null;
-    } catch (err) {
-        log.warn({ err: err.message }, 'external AI-detector cross-check failed, skipping');
-        return null;
     }
 }
 
@@ -774,9 +749,12 @@ ${text}
 
     try {
         const response = await resilientLlmRequest({
+            systemPrompt: editorialInstructions,
             prompt,
             expectJson: true,
-            timeoutMs: 20000
+            timeoutMs: 20000,
+            stage: 'tone-adjustment',
+            validateOutput: value => typeof value?.refinedText === 'string' && Boolean(value.refinedText.trim()),
         });
         const parsed = parseModelResponse(response);
         return {
@@ -858,7 +836,7 @@ Transformation rules you must follow:
 - Replace generic transitions with more natural ones where appropriate, such as: ${preferredTransitionsText}.
 - The final rewritten passage itself should be plain readable prose only.
 
-Naturalness + detector-risk reduction target (aim for an estimated AI-detection score below 10%):
+Editorial style review:
 - Vary sentence lengths radically: Mix extremely short sentences (3-5 words) with longer ones to maximize sentence length variance (burstiness).
 - Avoid predictable sentence openers: Do not start consecutive sentences with the same word, pronoun, or grammatical structure. Banish conversational AI openers starting with "While...", "Through...", "By...".
 - Use contractions: Use common English contractions ("don't", "can't", "it's", "you're") to sound authentic.
@@ -866,7 +844,7 @@ Naturalness + detector-risk reduction target (aim for an estimated AI-detection 
 - Do not introduce lists: Do not convert paragraph blocks into bulleted or numbered lists unless they were list items in the original text. AI loves lists; humans prefer paragraph flow.
 - Mix expressive parts with plain, matter-of-fact statements. Do not make every sentence sound highly polished or poetic.
 - Allow slight irregularity and mild redundancy when it sounds natural.
-- After drafting, do a strict audit pass using the pattern checklist above. Rewrite again before returning JSON if the draft still feels likely to score above 10% AI-detected.${calibrationPrompt}
+- Before returning JSON, compare the rewrite with the source and correct changed facts, citations, or qualifications.${calibrationPrompt}
 
 Rewrite settings:
 - Mode: ${modeConfig.label}
@@ -958,7 +936,7 @@ Rules:
     - Prefer simpler alternatives over these words when a plainer synonym fits just as well: ${softAvoidText}. Keep the original word if the plainer synonym would be technically imprecise.
     - Prefer natural transitions such as: ${preferredTransitionsText}.
 
-Naturalness + detector-risk reduction target (aim for an estimated AI-detection score below 10%):
+Editorial style review:
 - Vary sentence lengths radically: Mix extremely short sentences (3-5 words) with longer ones to maximize sentence length variance (burstiness).
 - Avoid predictable sentence openers: Do not start consecutive sentences with the same word, pronoun, or grammatical structure. Banish conversational AI openers starting with "While...", "Through...", "By...".
 - Use contractions: Use common English contractions ("don't", "can't", "it's", "you're") to sound authentic.
@@ -966,7 +944,7 @@ Naturalness + detector-risk reduction target (aim for an estimated AI-detection 
 - Do not introduce lists: Do not convert paragraph blocks into bulleted or numbered lists unless they were list items in the original text. AI loves lists; humans prefer paragraph flow.
 - Mix expressive sentences with plain, neutral ones.
 - Allow slight irregularity and mild redundancy when it sounds natural.
-- After drafting, do a strict audit pass using the pattern checklist above. Rewrite again before returning JSON if the draft still feels likely to score above 10% AI-detected.${calibrationPrompt}
+- Before returning JSON, compare the rewrite with the source and correct changed facts, citations, or qualifications.${calibrationPrompt}
 
 Settings:
 - Mode: ${modeConfig.label}
@@ -1026,7 +1004,7 @@ function buildRetryPrompt({ originalText, currentDraft, tone, audience, brandVoi
     const changeLevelGuidance = getMaxChangeGuidance(maxChange);
     const lengthGuidance = getTargetLengthGuidance(targetLength, extractWords(currentDraft).length);
 
-    const systemPrompt = `Revise this rewritten draft so it feels completely human, passes AI detectors, and feels less over-produced.
+    const systemPrompt = `Revise this draft for clarity and the author’s voice while preserving facts.
 
 Fix these specific problems identified in the previous draft:
 - ${warnings.join('\n- ')}
@@ -1039,7 +1017,7 @@ Requirements:
 - If the draft still sounds like a textbook, restructure it. Avoid definition-example-category sequencing, category-label paragraphs, and long example pile-ups. Use more natural context-led phrasing.
 - Do not explain the changes.
 
-Naturalness + detector-risk reduction target (aim for an estimated AI-detection score below 10%):
+Editorial style review:
 - Vary sentence lengths radically: Mix extremely short sentences (3-5 words) with longer ones to maximize sentence length variance (burstiness).
 - Avoid predictable sentence openers: Do not start consecutive sentences with the same word, pronoun, or grammatical structure. Banish conversational AI openers starting with "While...", "Through...", "By...".
 - Use contractions: Use common English contractions ("don't", "can't", "it's", "you're") to sound authentic.
@@ -1047,7 +1025,7 @@ Naturalness + detector-risk reduction target (aim for an estimated AI-detection 
 - Do not introduce lists: Do not convert paragraph blocks into bulleted or numbered lists unless they were list items in the original text. AI loves lists; humans prefer paragraph flow.
 - Mix expressive parts with plain, matter-of-fact statements. Do not make every sentence sound highly polished or poetic.
 - Allow slight irregularity and mild redundancy when it sounds natural.
-- After drafting, do a strict audit pass using the pattern checklist above. Rewrite again before returning JSON if the draft still feels likely to score above 10% AI-detected.${calibrationPrompt}
+- Before returning JSON, compare the rewrite with the source and correct changed facts, citations, or qualifications.${calibrationPrompt}
 
 Settings:
 - Mode: ${modeConfig.label}
@@ -1111,7 +1089,7 @@ function buildHtmlRetryPrompt({ template, originalText, currentDraft, tone, audi
     const calibrationPrompt = getCalibrationInstructions(sample);
     const changeLevelGuidance = getMaxChangeGuidance(maxChange);
 
-    const systemPrompt = `Revise these rewritten HTML text segments so they feel completely human, pass AI detectors, and feel less over-produced.
+    const systemPrompt = `Revise these HTML text segments for clarity and the author’s voice while preserving facts.
 
 Fix these specific problems identified in the previous rewrite:
 - ${warnings.join('\n- ')}
@@ -1125,7 +1103,7 @@ Requirements:
 - Reduce rhetorical density.
 - If the draft still sounds like a textbook, restructure it. Avoid definition-example-category sequencing, category-label paragraphs, and long example pile-ups. Use more natural context-led phrasing.
 
-Naturalness + detector-risk reduction target (aim for an estimated AI-detection score below 10%):
+Editorial style review:
 - Vary sentence lengths radically: Mix extremely short sentences (3-5 words) with longer ones to maximize sentence length variance (burstiness).
 - Avoid predictable sentence openers: Do not start consecutive sentences with the same word, pronoun, or grammatical structure. Banish conversational AI openers starting with "While...", "Through...", "By...".
 - Use contractions: Use common English contractions ("don't", "can't", "it's", "you're") to sound authentic.
@@ -1133,7 +1111,7 @@ Naturalness + detector-risk reduction target (aim for an estimated AI-detection 
 - Do not introduce lists: Do not convert paragraph blocks into bulleted or numbered lists unless they were list items in the original text. AI loves lists; humans prefer paragraph flow.
 - Mix expressive sentences with plain, neutral ones.
 - Allow slight irregularity and mild redundancy when it sounds natural.
-- After drafting, do a strict audit pass using the pattern checklist above. Rewrite again before returning JSON if the draft still feels likely to score above 10% AI-detected.${calibrationPrompt}
+- Before returning JSON, compare the rewrite with the source and correct changed facts, citations, or qualifications.${calibrationPrompt}
 
 Settings:
 - Mode: ${modeConfig.label}
@@ -1202,21 +1180,25 @@ function shouldRetryRefinement(verification) {
                 || warning.includes('Rhetorical density is high')
                 || warning.includes('too uniformly stylized')
                 || warning.includes('Still contains stiff phrasing')
-                || warning.includes('Estimated AI detection')
-                || warning.includes('Detector-risk patterns remain')
                 || warning.includes('Primary keyword (or an accepted variant) is missing')
                 || warning.includes('Adjust length to stay closer to the target')
                 || warning.includes('Grammar/coherence issues introduced by the rewrite')
         );
 }
 
-async function requestRewrite({ systemPrompt, prompt }) {
+async function requestRewrite({ systemPrompt, prompt }, segmentIds, stage = 'generation') {
+    const validateOutput = segmentIds
+        ? value => segmentIds.every(id => typeof value?.segments?.[id] === 'string' && Boolean(value.segments[id].trim()))
+        : value => typeof value?.refinedText === 'string' && Boolean(value.refinedText.trim());
     try {
         const content = await resilientLlmRequest({
-            systemPrompt,
+            systemPrompt: editorialInstructions + '\n\n' + systemPrompt,
             prompt,
             expectJson: true,
-            timeoutMs: 30000
+            timeoutMs: 30000,
+            maxTokens: 4096,
+            stage,
+            validateOutput,
         });
         return parseModelResponse(content);
     } catch (err) {
@@ -1289,18 +1271,18 @@ function buildLocalRewrite(text, { preserveKeywords = [], mode = 'standard', pri
 
     const missingKeywords = requiredKeywords.filter(keyword => !refinedText.toLowerCase().includes(keyword.toLowerCase()));
     if (missingKeywords.length) {
-        refinedText += `\n\nA few phrases still matter here: ${missingKeywords.join(', ')}. Keep them in the final edit where they fit naturally.`;
+        refinedText = text.trim();
     }
 
     return {
         refinedText,
         summary: error
-            ? 'Used the local humanizer because the AI provider returned an empty response.'
+            ? 'Used the local humanizer because AI rewriting was unavailable.'
             : 'Made the draft clearer and more natural while preserving the original meaning.',
         changes: [
             'Reduced stiff phrasing and formulaic transitions',
             'Added more natural sentence rhythm',
-            'Preserved the original facts and key terms',
+            'Compare the revision with the source before publishing',
         ],
         alternatives: [
             { label: 'tighter', text: refinedText.split(/\n\s*\n/).slice(0, 2).join('\n\n') || refinedText },
@@ -1349,7 +1331,7 @@ async function humanizeHtmlContent({ text, tone, audience, brandVoice, preserveK
             primaryKeyword,
             relatedKeywords,
             sample,
-        })),
+        }), expectedIds),
         expectedIds
     );
 
@@ -1371,7 +1353,7 @@ async function humanizeHtmlContent({ text, tone, audience, brandVoice, preserveK
 
     const auditResult = await auditRewriteWithLlm(originalPlainText, refinedPlainText);
     if (auditResult.isObviouslyAi && auditResult.lingeringTells.length > 0) {
-        verification.warnings.push(`AI Tells detected by Editor: ${auditResult.lingeringTells.join(', ')}`);
+        verification.warnings.push(`Editorial style concerns: ${auditResult.lingeringTells.join(', ')}`);
     }
     if (auditResult.grammarIssues.length > 0) {
         verification.warnings.push(`Grammar/coherence issues introduced by the rewrite: ${auditResult.grammarIssues.join('; ')}`);
@@ -1380,24 +1362,29 @@ async function humanizeHtmlContent({ text, tone, audience, brandVoice, preserveK
     for (let refinementPass = 0; refinementPass < getMaxRefinementPasses(maxChange) && shouldRetryRefinement(verification); refinementPass += 1) {
         log.info({ warnings: verification.warnings.length }, 'retrying HTML humanizer for improved naturalness');
 
-        rewrite = normalizeSegmentRewriteResponse(
-            await requestRewrite(buildHtmlRetryPrompt({
-                template: htmlTemplate.template,
-                originalText: originalPlainText,
-                currentDraft: rewrite.segments,
-                tone,
-                audience,
-                brandVoice,
-                preserveKeywords,
-                maxChange,
-                warnings: verification.warnings,
-                mode,
-                primaryKeyword,
-                relatedKeywords,
-                sample,
-            })),
-            expectedIds
-        );
+        try {
+            rewrite = normalizeSegmentRewriteResponse(
+                await requestRewrite(buildHtmlRetryPrompt({
+                    template: htmlTemplate.template,
+                    originalText: originalPlainText,
+                    currentDraft: rewrite.segments,
+                    tone,
+                    audience,
+                    brandVoice,
+                    preserveKeywords,
+                    maxChange,
+                    warnings: verification.warnings,
+                    mode,
+                    primaryKeyword,
+                    relatedKeywords,
+                    sample,
+                }), expectedIds, 'refinement'),
+                expectedIds
+            );
+        } catch (error) {
+            log.warn({ err: error.message }, 'keeping existing HTML after retry failure');
+            break;
+        }
 
         refinedHtml = rebuildHtmlFromSegments(htmlTemplate.template, rewrite.segments);
         refinedPlainText = extractPlainTextFromHtml(refinedHtml);
@@ -1416,13 +1403,6 @@ async function humanizeHtmlContent({ text, tone, audience, brandVoice, preserveK
         verification.relatedKeywordHits = seoVerification.relatedKeywordHits;
     }
 
-    const externalAiScore = await crossCheckAiDetector(refinedPlainText);
-    if (externalAiScore !== null) {
-        verification.externalAiDetectionPercent = externalAiScore;
-        if (externalAiScore > TARGET_AI_DETECTION_PERCENT) {
-            verification.warnings.push(`External AI-detector cross-check scored ${externalAiScore}%, above the ${TARGET_AI_DETECTION_PERCENT}% target.`);
-        }
-    }
 
     return {
         refinedText: refinedHtml,
@@ -1478,9 +1458,11 @@ async function humanizeContent({ text, tone = 'natural', audience = '', brandVoi
     log.info({ tone, audience, maxChange, keywords: normalizedKeywords.length, targetLength }, 'humanizing content');
 
     let rewrite;
+    let localFallback = false;
     try {
         rewrite = await requestRewrite(prompt);
     } catch (err) {
+        localFallback = true;
         log.warn({ err: err.message }, 'using local humanizer fallback after AI rewrite failure');
         rewrite = buildLocalRewrite(text, {
             preserveKeywords: normalizedKeywords,
@@ -1505,15 +1487,15 @@ async function humanizeContent({ text, tone = 'natural', audience = '', brandVoi
     verification.warnings.push(...seoVerification.warnings);
     verification.relatedKeywordHits = seoVerification.relatedKeywordHits;
 
-    const auditResult = await auditRewriteWithLlm(text, refinedText);
+    const auditResult = localFallback ? { lingeringTells: [], grammarIssues: [] } : await auditRewriteWithLlm(text, refinedText);
     if (auditResult.isObviouslyAi && auditResult.lingeringTells.length > 0) {
-        verification.warnings.push(`AI Tells detected by Editor: ${auditResult.lingeringTells.join(', ')}`);
+        verification.warnings.push(`Editorial style concerns: ${auditResult.lingeringTells.join(', ')}`);
     }
     if (auditResult.grammarIssues.length > 0) {
         verification.warnings.push(`Grammar/coherence issues introduced by the rewrite: ${auditResult.grammarIssues.join('; ')}`);
     }
 
-    for (let refinementPass = 0; refinementPass < getMaxRefinementPasses(maxChange) && shouldRetryRefinement(verification); refinementPass += 1) {
+    for (let refinementPass = 0; !localFallback && refinementPass < getMaxRefinementPasses(maxChange) && shouldRetryRefinement(verification); refinementPass += 1) {
         log.info({ warnings: verification.warnings.length }, 'retrying humanizer for improved naturalness');
 
         try {
@@ -1531,7 +1513,7 @@ async function humanizeContent({ text, tone = 'natural', audience = '', brandVoi
                 relatedKeywords: normalizedRelatedKeywords,
                 sample,
                 targetLength,
-            }));
+            }), undefined, 'refinement');
         } catch (err) {
             log.warn({ err: err.message }, 'keeping existing humanizer result after retry failure');
             break;
@@ -1553,16 +1535,10 @@ async function humanizeContent({ text, tone = 'natural', audience = '', brandVoi
         verification.relatedKeywordHits = seoVerification.relatedKeywordHits;
     }
 
-    const externalAiScore = await crossCheckAiDetector(refinedText);
-    if (externalAiScore !== null) {
-        verification.externalAiDetectionPercent = externalAiScore;
-        if (externalAiScore > TARGET_AI_DETECTION_PERCENT) {
-            verification.warnings.push(`External AI-detector cross-check scored ${externalAiScore}%, above the ${TARGET_AI_DETECTION_PERCENT}% target.`);
-        }
-    }
 
     return {
         refinedText,
+        localFallback,
         summary: rewrite.summary || 'Improved flow, clarity, and variation while preserving the original message.',
         changes: Array.isArray(rewrite.changes) ? rewrite.changes.slice(0, 6) : [],
         alternatives: Array.isArray(rewrite.alternatives)
@@ -1580,6 +1556,21 @@ async function humanizeContent({ text, tone = 'natural', audience = '', brandVoi
 }
 
 module.exports = {
-    humanizeContent,
-    adjustContentTone,
+    humanizeContent: payload => runAiWorkflow('humanizer', async () => {
+        try {
+            return await humanizeContent(payload);
+        } catch (error) {
+            if (!payload.preserveHtml || !looksLikeHtml(payload.text) ||
+                !error.message.startsWith('Content humanizer failed:')) throw error;
+            const plain = extractPlainTextFromHtml(payload.text);
+            const analysis = analyzeText(plain);
+            return {
+                refinedText: payload.text, localFallback: true,
+                summary: 'AI rewriting was unavailable. The original HTML is ready for manual editing.',
+                originalAnalysis: analysis, refinedAnalysis: analysis,
+                verification: verifyRefinement(plain, plain, normalizeKeywords(payload.preserveKeywords)),
+            };
+        }
+    }),
+    adjustContentTone: payload => runAiWorkflow('tone-adjustment', () => adjustContentTone(payload)),
 };

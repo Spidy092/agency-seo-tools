@@ -203,40 +203,158 @@ function getLocationConfig(location) {
 }
 
 /**
- * Check database cache for keyword metrics.
+ * Keyword cache trust policy (Stage 1 data truth).
+ *
+ * The `keywords` table predates source tracking: legacy rows carry metrics with
+ * unknown provenance (possibly synthetic estimates stored as fact). Those rows
+ * are preserved in place but NEVER presented as trusted provider metrics.
+ *
+ * A cached row is trusted only when:
+ *   - data_source is a known provider source (Google Ads Keyword Planner), AND
+ *   - is_real is TRUE (provider-reported, not estimated).
+ * Provenance and freshness are evaluated separately: a trusted row with an
+ * unknown or stale collection time is retained but labelled stale, never fresh.
+ *
+ * Freshness uses ONLY the dedicated collected_at timestamp, which provider
+ * writes set at collection time. The generic updated_at is never a collection
+ * time: unrelated edits (bulk saves, re-links) refresh it and would launder
+ * stale rows as fresh. Rows predating collected_at resolve as unknown-time
+ * (never fresh) until a provider revalidates them once.
+ * A provider-reported zero (volume 0 with trusted provenance) is preserved as 0.
  */
-async function getCachedKeyword(keyword, location = 'India') {
-    try {
-        const res = await db.query(
-            'SELECT search_volume, competition, cpc, difficulty FROM keywords WHERE LOWER(keyword) = LOWER($1) AND LOWER(location) = LOWER($2)',
-            [keyword.trim(), location.trim()]
-        );
-        if (res.rows.length > 0) {
-            const row = res.rows[0];
-            return {
-                volume: row.search_volume,
-                competition: row.competition,
-                cpc: parseFloat(row.cpc),
-                difficulty: row.difficulty,
-                source: 'database_cache',
-                isReal: true,
-            };
-        }
-    } catch (err) {
-        log.warn({ err: err.message, keyword }, 'failed to get cached keyword from db');
-    }
-    return null;
+const KEYWORD_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+// Clock-skew tolerance: collection timestamps up to this far in the future are
+// treated as "just collected" (container/DB clock drift). Anything further
+// ahead is implausible and can never count as fresh.
+const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000; // 5 minutes
+const TRUSTED_KEYWORD_SOURCES = new Set(['google_ads_keyword_planner', 'google_ads']);
+
+/**
+ * Parse a collection timestamp strictly. Returns epoch ms, or null for
+ * missing, malformed, or non-date values. Never throws.
+ */
+function parseCollectionTime(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const ms = value instanceof Date ? value.getTime() : new Date(value).getTime();
+    return Number.isFinite(ms) ? ms : null;
 }
 
-// ─── Search Volume (Real Data First, then Estimation Fallback) ───
+/**
+ * Freshness from a validated collection timestamp. Unknown, malformed, and
+ * implausibly future timestamps are never fresh. Single policy shared by
+ * single/bulk cache reads, competitor gaps, and reports.
+ */
+function assessCollectionFreshness(collectedAtMs, nowMs = Date.now()) {
+    if (collectedAtMs === null) return { fresh: false, reason: 'unknown-collection-time' };
+    const ageMs = nowMs - collectedAtMs;
+    if (ageMs < -CLOCK_SKEW_TOLERANCE_MS) return { fresh: false, reason: 'implausible-future-date' };
+    if (ageMs <= KEYWORD_CACHE_TTL_MS) return { fresh: true, reason: null };
+    return { fresh: false, reason: 'stale' };
+}
+
+function assessKeywordCacheTrust(row, nowMs = Date.now()) {
+    if (!row) return null;
+    const source = row.data_source ?? null;
+    const isReal = row.is_real ?? null;
+    const trusted = !!source && TRUSTED_KEYWORD_SOURCES.has(source) && isReal === true;
+    const collectedMs = parseCollectionTime(row.collected_at);
+    const collectedAt = collectedMs !== null ? new Date(collectedMs).toISOString() : null;
+    const freshness = assessCollectionFreshness(collectedMs, nowMs);
+    const cpcRaw = row.cpc;
+    return {
+        trusted,
+        stale: trusted ? !freshness.fresh : null,
+        freshnessReason: trusted ? freshness.reason : null,
+        provenance: trusted ? source : 'unknown-provenance',
+        volume: row.search_volume === undefined ? null : row.search_volume,
+        competition: row.competition === 'unknown' ? null : (row.competition ?? null),
+        cpc: cpcRaw === undefined || cpcRaw === null || cpcRaw === '' ? null : parseFloat(cpcRaw),
+        difficulty: row.difficulty === undefined ? null : row.difficulty,
+        dataSource: source,
+        isReal,
+        collectedAt,
+    };
+}
+
+/**
+ * Check database cache for keyword metrics.
+ * Unknown-provenance rows resolve to unavailable (nulls), never to their stored
+ * numbers. Callers needing stale fallback on provider failure can inspect
+ * `trust: 'stale-trusted'` with `collectedAt`.
+ */
+async function getCachedKeyword(keyword, location = 'India', dbClient = null) {
+    const runner = dbClient || db;
+    let row = null;
+    try {
+        const res = await runner.query(
+            'SELECT search_volume, competition, cpc, difficulty, data_source, is_real, collected_at, updated_at FROM keywords WHERE LOWER(keyword) = LOWER($1) AND LOWER(location) = LOWER($2)',
+            [keyword.trim(), location.trim()]
+        );
+        row = res.rows[0] || null;
+    } catch (err) {
+        // Legacy databases without the provenance migration: fall back to the
+        // old column set and treat the row as unknown provenance.
+        if (!/data_source|is_real|column/i.test(err.message || '')) {
+            log.warn({ err: err.message, keyword }, 'failed to get cached keyword from db');
+            return null;
+        }
+        try {
+            const res = await runner.query(
+                'SELECT search_volume, competition, cpc, difficulty FROM keywords WHERE LOWER(keyword) = LOWER($1) AND LOWER(location) = LOWER($2)',
+                [keyword.trim(), location.trim()]
+            );
+            row = res.rows[0] || null;
+        } catch (legacyErr) {
+            log.warn({ err: legacyErr.message, keyword }, 'failed to get cached keyword from db');
+            return null;
+        }
+    }
+    if (!row) return null;
+    const assessed = assessKeywordCacheTrust(row);
+    if (!assessed.trusted) {
+        return {
+            volume: null,
+            competition: null,
+            cpc: null,
+            difficulty: null,
+            source: 'database_cache',
+            dataSource: assessed.dataSource,
+            isReal: assessed.isReal,
+            collectedAt: assessed.collectedAt,
+            isStale: null,
+            trust: 'unknown-provenance',
+        };
+    }
+    return {
+        volume: assessed.volume,
+        competition: assessed.competition,
+        cpc: assessed.cpc,
+        difficulty: assessed.difficulty,
+        source: 'database_cache',
+        dataSource: assessed.dataSource,
+        isReal: true,
+        collectedAt: assessed.collectedAt,
+        isStale: assessed.stale,
+        trust: assessed.stale ? 'stale-trusted' : 'trusted',
+    };
+}
+
+// ─── Search Volume (Real Data First, otherwise unavailable — never fabricated) ───
 async function estimateSearchVolume(keyword, location = 'India') {
     log.info({ keyword, location }, 'fetching search volume');
 
-    // ── Method 0: Check database cache first ──
-    const cached = await getCachedKeyword(keyword, location);
-    if (cached) {
-        log.info({ keyword, volume: cached.volume }, 'volume from database cache');
-        return cached;
+    // ── Method 0: Fresh trusted cache only. Unknown-provenance rows never
+    // short-circuit providers; stale trusted rows are kept as labelled fallback.
+    let staleFallback = null;
+    try {
+        const cached = await getCachedKeyword(keyword, location);
+        if (cached && cached.trust === 'trusted' && cached.isStale === false) {
+            log.info({ keyword, volume: cached.volume }, 'volume from fresh trusted database cache');
+            return cached;
+        }
+        if (cached && cached.trust === 'stale-trusted') staleFallback = cached;
+    } catch (err) {
+        log.warn({ keyword, err: err.message }, 'cache assessment failed, consulting providers');
     }
 
     try {
@@ -244,45 +362,87 @@ async function estimateSearchVolume(keyword, location = 'India') {
         const adsData = await googleAdsService.getSingleKeywordVolume(keyword, location);
         if (adsData && adsData.isReal) {
             log.info({ keyword, volume: adsData.volume }, 'real volume from Google Ads');
-            return {
+            const fresh = {
                 volume: adsData.volume,
+                // Google Ads advertiser competition; organic difficulty is a separate signal.
+                adsCompetition: adsData.adsCompetition ?? adsData.competition,
                 competition: adsData.competition,
                 competitionIndex: adsData.competitionIndex,
-                cpc: adsData.cpc,
+                // Actual average CPC is not provided by Keyword Planner; keep range only.
+                cpc: null,
+                cpcBidMidpoint: adsData.cpcBidMidpoint ?? null,
                 cpcRange: adsData.cpcRange,
-                difficulty: Math.round((adsData.competitionIndex / 100) * 70 + 15), // 15–85 scale
+                // Organic SEO difficulty cannot be derived from Ads auction pressure.
+                difficulty: null,
+                difficultySource: 'unavailable',
                 monthlyTrend: adsData.monthlyTrend,
                 relatedSearches: [],
-                resultCount: 0,
+                resultCount: null,
                 source: 'google_ads_keyword_planner',
                 isReal: true,
             };
+            // Persist with provenance for future trust checks (best effort).
+            // collected_at is set here — and only here — at provider collection
+            // time; no other write path may touch it.
+            try {
+                await db.query(
+                    `INSERT INTO keywords (keyword, location, search_volume, competition, cpc, difficulty, data_source, is_real, collected_at)
+                     VALUES ($1, $2, $3, $4, $5, $6, 'google_ads_keyword_planner', TRUE, NOW())
+                     ON CONFLICT (keyword, location) DO UPDATE SET
+                         search_volume = EXCLUDED.search_volume,
+                         competition = EXCLUDED.competition,
+                         cpc = EXCLUDED.cpc,
+                         difficulty = EXCLUDED.difficulty,
+                         data_source = 'google_ads_keyword_planner',
+                         is_real = TRUE,
+                         collected_at = NOW(),
+                         updated_at = NOW()`,
+                    [keyword, location, fresh.volume, fresh.competition, fresh.cpc, fresh.difficulty]
+                );
+            } catch (dbErr) {
+                log.warn({ err: dbErr.message, keyword }, 'failed to persist trusted keyword metrics');
+            }
+            return fresh;
         }
+        // Provider reachable but returned no usable record: fall through to
+        // observed signals, preserving a stale trusted fallback when present.
     } catch (err) {
         log.warn({ keyword, err: err.message }, 'Google Ads volume failed, falling back to estimation');
     }
 
     try {
-        // ── Method 2: Serper.dev (estimated from SERP data) ──
+        // ── Method 2: Serper.dev (observed SERP signals only — no invented volume/CPC) ──
         if (getSerperKeys().length) {
             try {
                 const serperData = await estimateViaSerper(keyword, location);
-                return { ...serperData, source: 'serper_estimated', isReal: false };
+                if (staleFallback && serperData.volume === null) {
+                    log.info({ keyword }, 'provider yielded no volume; preserving stale trusted observation');
+                    return { ...staleFallback, source: staleFallback.source || 'database_cache' };
+                }
+                return { ...serperData, source: 'serper_observed', isReal: false };
             } catch (err) {
                 log.warn({ err: err.message }, 'Serper estimation failed, trying Google scraping');
             }
         }
 
-        // ── Method 3: Google scraping (estimated from result count) ──
+        // ── Method 3: Google scraping (observed signals only — no invented volume/CPC) ──
         const googleData = await estimateViaGoogle(keyword, location);
-        return { ...googleData, source: 'google_estimated', isReal: false };
+        if (staleFallback && googleData.volume === null) {
+            log.info({ keyword }, 'scrape yielded no volume; preserving stale trusted observation');
+            return { ...staleFallback, source: staleFallback.source || 'database_cache' };
+        }
+        return { ...googleData, source: 'google_observed', isReal: false };
     } catch (err) {
         log.error({ err: err.message }, 'all search volume methods failed');
-        return { volume: 0, competition: 'unknown', cpc: 0, difficulty: 0, source: 'failed', isReal: false };
+        if (staleFallback) {
+            log.info({ keyword }, 'all methods failed; preserving stale trusted observation');
+            return { ...staleFallback, source: staleFallback.source || 'database_cache' };
+        }
+        return { volume: null, competition: null, cpc: null, difficulty: null, source: 'unavailable', isReal: false };
     }
 }
 
-// ─── Estimate via Serper.dev ───
+// ─── Observed SERP signals via Serper.dev (no invented volume/CPC/difficulty) ───
 async function estimateViaSerper(keyword, location) {
     try {
         const data = await postSerperSearch({
@@ -292,51 +452,29 @@ async function estimateViaSerper(keyword, location) {
             hl: 'en',
             num: 10,
         }, { keyword, location, purpose: 'estimate' });
-        
-        // Estimate based on results count and related searches
-        const resultCount = data.searchInformation?.totalResults || 0;
+
+        // Only genuinely observed signals are returned. Search volume, CPC and
+        // organic difficulty cannot be derived from a sampled SERP page, so they
+        // stay null (unavailable) instead of being invented from result counts.
+        const rawTotal = data.searchInformation?.totalResults;
+        const resultCount = rawTotal === undefined || rawTotal === null ? null : Number(rawTotal);
         const relatedSearches = data.relatedSearches || [];
-        
-        // Rough estimation algorithm
-        let estimatedVolume = 0;
-        const randVol = getDeterministicRandom(keyword, 'serper_volume');
-        
-        if (resultCount > 10000000) estimatedVolume = 10000 + Math.floor(randVol * 5000);
-        else if (resultCount > 1000000) estimatedVolume = 5000 + Math.floor(randVol * 3000);
-        else if (resultCount > 100000) estimatedVolume = 1000 + Math.floor(randVol * 2000);
-        else if (resultCount > 10000) estimatedVolume = 500 + Math.floor(randVol * 500);
-        else estimatedVolume = 100 + Math.floor(randVol * 200);
 
-        // Adjust based on keyword length (longer = less volume)
-        const wordCount = keyword.split(' ').length;
-        if (wordCount > 4) estimatedVolume = Math.floor(estimatedVolume * 0.5);
-        else if (wordCount > 3) estimatedVolume = Math.floor(estimatedVolume * 0.7);
-
-        // Estimate competition based on ads
+        // Observed ad presence only — labelled as advertiser signal, not SEO difficulty.
         const ads = data.ads || [];
-        let competition = 'low';
-        if (ads.length > 4) competition = 'high';
-        else if (ads.length > 2) competition = 'medium';
-
-        // Estimate difficulty based on domain authority of top results
-        const organic = data.organic || [];
-        let avgDA = 50;
-        if (organic.length > 0) {
-            // Check if top results are from high-authority domains
-            const highAuthDomains = ['wikipedia.org', 'forbes.com', 'hubspot.com', 'semrush.com', 'ahrefs.com'];
-            const highAuthCount = organic.filter(r => 
-                highAuthDomains.some(d => r.link?.includes(d))
-            ).length;
-            avgDA = 30 + (highAuthCount * 15);
-        }
-
-        const randCpc = getDeterministicRandom(keyword, 'serper_cpc');
+        const adsObserved = ads.length;
+        const adsCompetition = ads.length > 4 ? 'high' : ads.length > 2 ? 'medium' : ads.length > 0 ? 'low' : null;
 
         return {
-            volume: estimatedVolume,
-            competition,
-            cpc: ads.length > 0 ? (randCpc * 2 + 0.5).toFixed(2) : 0,
-            difficulty: Math.min(100, avgDA),
+            volume: null,
+            competition: adsCompetition,
+            adsCompetition,
+            adsObserved,
+            cpc: null,
+            cpcBidMidpoint: null,
+            cpcRange: null,
+            difficulty: null,
+            difficultySource: 'unavailable',
             relatedSearches: relatedSearches.map(r => r.query).slice(0, 8),
             resultCount,
         };
@@ -346,7 +484,7 @@ async function estimateViaSerper(keyword, location) {
     }
 }
 
-// ─── Estimate via Google Scraping ───
+// ─── Observed signals via Google Scraping (no invented volume/CPC/difficulty) ───
 async function estimateViaGoogle(keyword, location) {
     try {
         const loc = getLocationConfig(location);
@@ -362,10 +500,10 @@ async function estimateViaGoogle(keyword, location) {
 
         const $ = cheerio.load(response.data);
         
-        // Extract result count
+        // Extract result count when Google exposes it; otherwise null (not zero).
         const resultStats = $('#result-stats').text();
         const resultMatch = resultStats.match(/[\d,]+/);
-        const resultCount = resultMatch ? parseInt(resultMatch[0].replace(/,/g, '')) : 0;
+        const resultCount = resultMatch ? parseInt(resultMatch[0].replace(/,/g, ''), 10) : null;
 
         // Extract related searches (multiple methods)
         const relatedSearches = [];
@@ -406,101 +544,59 @@ async function estimateViaGoogle(keyword, location) {
             }
         });
 
-        // ─── IMPROVED Volume Estimation Algorithm ───
-        let estimatedVolume = 0;
-        
-        // Base volume from result count (logarithmic scale)
-        if (resultCount > 100000000) estimatedVolume = 50000;
-        else if (resultCount > 50000000) estimatedVolume = 30000;
-        else if (resultCount > 10000000) estimatedVolume = 15000;
-        else if (resultCount > 5000000) estimatedVolume = 8000;
-        else if (resultCount > 1000000) estimatedVolume = 4000;
-        else if (resultCount > 500000) estimatedVolume = 2000;
-        else if (resultCount > 100000) estimatedVolume = 1000;
-        else if (resultCount > 50000) estimatedVolume = 500;
-        else if (resultCount > 10000) estimatedVolume = 200;
-        else estimatedVolume = 50;
-
-        // Adjust for keyword length (longer = less volume)
-        const wordCount = keyword.split(' ').length;
-        if (wordCount >= 5) estimatedVolume = Math.floor(estimatedVolume * 0.2);
-        else if (wordCount >= 4) estimatedVolume = Math.floor(estimatedVolume * 0.35);
-        else if (wordCount >= 3) estimatedVolume = Math.floor(estimatedVolume * 0.55);
-        else if (wordCount >= 2) estimatedVolume = Math.floor(estimatedVolume * 0.75);
-
-        // Adjust for commercial intent
-        const commercialTerms = ['buy', 'price', 'cost', 'cheap', 'best', 'top', 'review', 'vs', 'compare'];
-        const hasCommercialIntent = commercialTerms.some(t => keyword.toLowerCase().includes(t));
-        if (hasCommercialIntent) estimatedVolume = Math.floor(estimatedVolume * 1.3);
-
-        // Adjust for location modifiers
-        const locationTerms = ['near me', 'in bangalore', 'in mumbai', 'in delhi', 'in india', 'local'];
-        const hasLocationModifier = locationTerms.some(t => keyword.toLowerCase().includes(t));
-        if (hasLocationModifier) estimatedVolume = Math.floor(estimatedVolume * 0.6);
-
-        // Adjust for question keywords
-        const questionTerms = ['how', 'what', 'why', 'when', 'where', 'who', 'which'];
-        const isQuestion = questionTerms.some(t => keyword.toLowerCase().startsWith(t));
-        if (isQuestion) estimatedVolume = Math.floor(estimatedVolume * 0.7);
-
-        // Round to nice numbers
-        if (estimatedVolume > 10000) estimatedVolume = Math.round(estimatedVolume / 1000) * 1000;
-        else if (estimatedVolume > 1000) estimatedVolume = Math.round(estimatedVolume / 100) * 100;
-        else estimatedVolume = Math.round(estimatedVolume / 10) * 10;
-
-        // Check for ads (competition signal)
+        // Observed ad presence only. Volume, CPC and organic difficulty cannot be
+        // derived from scraped result counts, so they stay null (unavailable).
         const adCount = $('div[data-text-ad], .uEierd, .commercial-unit-desktop-top, [data-text-ad]').length;
         const hasShoppingResults = $('.commercial-unit-desktop-top, .sh-dgr__gr-auto').length > 0;
-        
-        let competition = 'low';
-        if (adCount > 3 || hasShoppingResults) competition = 'high';
-        else if (adCount > 1) competition = 'medium';
 
-        // Estimate CPC based on competition
-        let cpc = 0;
-        const randCpc = getDeterministicRandom(keyword, 'google_cpc');
-        if (competition === 'high') cpc = (1.5 + randCpc * 2).toFixed(2);
-        else if (competition === 'medium') cpc = (0.5 + randCpc * 1).toFixed(2);
-        else if (adCount > 0) cpc = (0.1 + randCpc * 0.4).toFixed(2);
-
-        // Estimate difficulty based on SERP analysis
-        let difficulty = 30; // Base difficulty
-        
-        // Check for high-authority domains in top 10
-        const highAuthDomains = ['wikipedia.org', 'forbes.com', 'hubspot.com', 'semrush.com', 'ahrefs.com', 'youtube.com', 'linkedin.com'];
-        let highAuthCount = 0;
-        $('div.g a').each((i, el) => {
-            const href = $(el).attr('href') || '';
-            if (highAuthDomains.some(d => href.includes(d))) highAuthCount++;
-        });
-        
-        difficulty += highAuthCount * 8; // +8 per high-authority domain
-        difficulty += competition === 'high' ? 15 : competition === 'medium' ? 5 : 0;
-        difficulty += wordCount <= 2 ? 10 : 0; // Short keywords harder
-        difficulty = Math.min(100, Math.max(10, difficulty));
+        const adsCompetition = adCount > 3 || hasShoppingResults ? 'high'
+            : adCount > 1 ? 'medium'
+            : adCount > 0 ? 'low'
+            : null;
 
         return {
-            volume: estimatedVolume,
-            competition,
-            cpc: parseFloat(cpc),
-            difficulty,
+            volume: null,
+            competition: adsCompetition,
+            adsCompetition,
+            adsObserved: adCount,
+            cpc: null,
+            cpcBidMidpoint: null,
+            cpcRange: null,
+            difficulty: null,
+            difficultySource: 'unavailable',
             relatedSearches: [...new Set(relatedSearches)].slice(0, 8),
             resultCount,
         };
     } catch (err) {
         log.error({ err: err.message }, 'google estimation failed');
-        return { volume: 100, competition: 'unknown', cpc: 0, difficulty: 50, relatedSearches: [], resultCount: 0 };
+        return { volume: null, competition: null, cpc: null, difficulty: null, relatedSearches: [], resultCount: null };
     }
 }
 
 // ─── Get SERP Results ───
+// The returned array carries a `searchContext` property describing the
+// executed provider request — the only honest source of observation context:
+//   { provider, location, language, device, engine, depth }
+// provider: which tier actually succeeded ('serper' | 'openserp' |
+//   'google_cse' | 'google_scrape'). language: the hl sent to the provider.
+// engine: 'google' except OpenSERP, which uses its configured engine. depth:
+// the requested top-N. device: null — no tier constrains device, so it stays
+// unknown (recorded as NULL downstream, never invented).
 async function getSERPResults(keyword, location = 'India', numResults = 20) {
     log.info({ keyword, location, numResults }, 'fetching SERP results');
+    const loc = getLocationConfig(location);
+    const baseContext = {
+        location,
+        language: loc.hl || 'en',
+        device: null,
+        depth: numResults,
+    };
 
     // Tier 1: Serper
     if (getSerperKeys().length) {
         try {
-            return await getSERPViaSerper(keyword, location, numResults);
+            const rows = await getSERPViaSerper(keyword, location, numResults);
+            return Object.assign(rows, { searchContext: { ...baseContext, provider: 'serper', engine: 'google' } });
         } catch (err) {
             log.warn({ err: err.message }, 'Serper SERP fetch failed, trying configured fallback sources');
         }
@@ -509,7 +605,8 @@ async function getSERPResults(keyword, location = 'India', numResults = 20) {
     // Tier 2: optional self-hosted OpenSERP fallback
     if (config.apis.openSerp?.url) {
         try {
-            return await getSERPViaOpenSerp(keyword, location, numResults);
+            const rows = await getSERPViaOpenSerp(keyword, location, numResults);
+            return Object.assign(rows, { searchContext: { ...baseContext, provider: 'openserp', engine: config.apis.openSerp.engine || 'google' } });
         } catch (err) {
             log.warn({ err: err.message }, 'OpenSERP fetch failed, trying Google CSE');
         }
@@ -518,7 +615,8 @@ async function getSERPResults(keyword, location = 'India', numResults = 20) {
     // Tier 3: Google Custom Search API
     if (config.apis.googleCse.key && config.apis.googleCse.cx) {
         try {
-            return await getSERPViaGoogleCse(keyword, location, numResults);
+            const rows = await getSERPViaGoogleCse(keyword, location, numResults);
+            return Object.assign(rows, { searchContext: { ...baseContext, provider: 'google_cse', engine: 'google' } });
         } catch (err) {
             log.warn({ err: err.message }, 'Google CSE fetch failed, falling back to scraping');
         }
@@ -526,10 +624,11 @@ async function getSERPResults(keyword, location = 'India', numResults = 20) {
 
     // Tier 4: Google scraping (no API key needed)
     try {
-        return await getSERPViaGoogle(keyword, location, numResults);
+        const rows = await getSERPViaGoogle(keyword, location, numResults);
+        return Object.assign(rows, { searchContext: { ...baseContext, provider: 'google_scrape', engine: 'google' } });
     } catch (err) {
         log.error({ err: err.message }, 'All SERP sources failed');
-        return [];
+        return Object.assign([], { searchContext: { ...baseContext, provider: null, engine: 'google' } });
     }
 }
 
@@ -583,6 +682,7 @@ async function getSERPViaSerper(keyword, location, numResults) {
     const results = [];
     const pages = Math.ceil(numResults / 10);
     const loc = getLocationConfig(location);
+    let capturedFeatures = null;
 
     for (let page = 0; page < pages; page++) {
         try {
@@ -595,6 +695,41 @@ async function getSERPViaSerper(keyword, location, numResults) {
                 page: page,
             }, { keyword, location, page, purpose: 'serp' });
 
+            if (page === 0) {
+                capturedFeatures = {
+                    hasAnswerBox: !!data.answerBox,
+                    answerBox: data.answerBox ? {
+                        title: data.answerBox.title || '',
+                        snippet: data.answerBox.snippet || data.answerBox.answer || '',
+                        link: data.answerBox.link || '',
+                        domain: data.answerBox.link ? extractDomain(data.answerBox.link) : '',
+                    } : null,
+                    hasLocalPack: Array.isArray(data.places) && data.places.length > 0,
+                    localPack: (data.places || []).slice(0, 3).map(p => ({
+                        title: p.title || '',
+                        rating: p.rating || null,
+                        reviews: p.ratingCount || null,
+                        address: p.address || '',
+                        phone: p.phoneNumber || '',
+                        link: p.website || p.link || '',
+                    })),
+                    hasPeopleAlsoAsk: Array.isArray(data.peopleAlsoAsk) && data.peopleAlsoAsk.length > 0,
+                    peopleAlsoAsk: (data.peopleAlsoAsk || []).slice(0, 5).map(paa => ({
+                        question: paa.question || '',
+                        snippet: paa.snippet || '',
+                        link: paa.link || '',
+                        title: paa.title || '',
+                    })),
+                    hasKnowledgeGraph: !!data.knowledgeGraph,
+                    knowledgeGraph: data.knowledgeGraph ? {
+                        title: data.knowledgeGraph.title || '',
+                        type: data.knowledgeGraph.type || '',
+                        description: data.knowledgeGraph.description || '',
+                    } : null,
+                    hasVideos: Array.isArray(data.videos) && data.videos.length > 0,
+                };
+            }
+
             const organic = data.organic || [];
             for (const result of organic) {
                 results.push({
@@ -603,6 +738,7 @@ async function getSERPViaSerper(keyword, location, numResults) {
                     domain: extractDomain(result.link),
                     title: result.title,
                     description: result.snippet,
+                    sitelinks: Array.isArray(result.sitelinks) ? result.sitelinks : [],
                 });
             }
 
@@ -615,7 +751,11 @@ async function getSERPViaSerper(keyword, location, numResults) {
         }
     }
 
-    return results.slice(0, numResults);
+    const sliced = results.slice(0, numResults);
+    if (capturedFeatures) {
+        sliced.serpFeatures = capturedFeatures;
+    }
+    return sliced;
 }
 
 async function getSERPViaOpenSerp(keyword, location, numResults) {
@@ -1050,35 +1190,102 @@ function generateSchemaSuggestions(schemaAnalysis, pageType) {
     return suggestions;
 }
 
-// ─── Get Domain Authority ───
-async function getDomainAuthority(domain) {
+// ─── OpenPageRank authority (own provider metric — not Semrush Authority Score) ───
+// Official contract (openpagerank.com / keywordseverywhere.com docs):
+//   - page_rank_decimal: canonical score on a 0–10 logarithmic scale (2 decimals)
+//   - page_rank_integer: coarse 0–10 bucket of the same scale
+//   - rank: global position; null when the domain is not found
+//   - item status_code 404 / "Domain not found" returns page_rank 0 with a null
+//     rank — that 0 means NOT FOUND, not genuine zero authority, and resolves
+//     to null (unavailable). Multiplying the integer by 10 to fake a 0–100
+//     Semrush-like score is prohibited: consumers use the native 0–10 decimal.
+const OPENPAGERANK_SCALE = 'opr_0_10';
+const OPENPAGERANK_PROVIDER = 'openpagerank';
+
+async function getOpenPageRank(domain) {
+    const collectedAt = new Date().toISOString();
     try {
-        if (config.apis.openPageRank.key) {
-            const response = await axios.get(
-                `${config.apis.openPageRank.url}?domains%5B0%5D=${domain}`,
-                {
-                    headers: { 'API-OPR': config.apis.openPageRank.key },
-                    timeout: 5000,
-                }
-            );
-            
-            if (response.data?.response?.[0]?.page_rank_integer !== undefined) {
-                return response.data.response[0].page_rank_integer * 10;
-            }
+        if (!config.apis.openPageRank.key) {
+            log.debug({ domain }, 'OpenPageRank key missing: authority unavailable');
+            return { value: null, integer: null, rank: null, scale: OPENPAGERANK_SCALE, provider: OPENPAGERANK_PROVIDER, status: 'unavailable', collectedAt: null };
         }
+        const response = await axios.get(
+            `${config.apis.openPageRank.url}?domains%5B0%5D=${domain}`,
+            {
+                headers: { 'API-OPR': config.apis.openPageRank.key },
+                timeout: 5000,
+            }
+        );
 
-        // Fallback: estimate based on domain characteristics
-        let score = 30;
-        if (domain.endsWith('.edu') || domain.endsWith('.gov')) score = 80;
-        else if (domain.endsWith('.org')) score = 50;
-        else if (domain.includes('wikipedia') || domain.includes('medium')) score = 90;
-        else if (domain.split('.').length === 2) score = 40; // Short domains tend to be older
-
-        return score;
+        const item = response.data?.response?.[0] || null;
+        if (!item || (item.status_code !== undefined && item.status_code !== 200)) {
+            return { value: null, integer: null, rank: null, scale: OPENPAGERANK_SCALE, provider: OPENPAGERANK_PROVIDER, status: 'unavailable', collectedAt: null };
+        }
+        const decimalRaw = item.page_rank_decimal;
+        const integerRaw = item.page_rank_integer;
+        const rankRaw = item.rank;
+        const decimal = decimalRaw === undefined || decimalRaw === null || decimalRaw === '' ? null : Number(decimalRaw);
+        // A zero score with no global rank means "domain not found", not zero authority.
+        if (decimal === null || !Number.isFinite(decimal)) {
+            return { value: null, integer: null, rank: null, scale: OPENPAGERANK_SCALE, provider: OPENPAGERANK_PROVIDER, status: 'unavailable', collectedAt: null };
+        }
+        if (decimal === 0 && (rankRaw === null || rankRaw === undefined || rankRaw === '')) {
+            return { value: null, integer: null, rank: null, scale: OPENPAGERANK_SCALE, provider: OPENPAGERANK_PROVIDER, status: 'unavailable', collectedAt: null };
+        }
+        const integer = integerRaw === undefined || integerRaw === null || integerRaw === '' ? null : Number(integerRaw);
+        return {
+            value: decimal,
+            integer: Number.isFinite(integer) ? integer : null,
+            rank: rankRaw ?? null,
+            scale: OPENPAGERANK_SCALE,
+            provider: OPENPAGERANK_PROVIDER,
+            status: 'collected',
+            collectedAt,
+        };
     } catch (err) {
-        log.debug({ domain, err: err.message }, 'DA check failed');
-        return 30;
+        log.debug({ domain, err: err.message }, 'OpenPageRank check failed: authority unavailable');
+        return { value: null, integer: null, rank: null, scale: OPENPAGERANK_SCALE, provider: OPENPAGERANK_PROVIDER, status: 'unavailable', collectedAt: null };
     }
+}
+
+// Returns the native OpenPageRank decimal (0–10) or null when unavailable.
+// Never invents authority from domain names, extensions, or heuristics.
+async function getDomainAuthority(domain) {
+    const opr = await getOpenPageRank(domain);
+    return opr.value;
+}
+
+/**
+ * Legacy 0–100 authority values (integer × 10) predate native-scale storage.
+ * Values above 10 can only be legacy transforms; integer 0–10 values are
+ * ambiguous and must travel with an explicit scale flag — never silently mixed.
+ */
+function describeAuthorityScale(value, scale) {
+    if (value === null || value === undefined) return { scale: scale || null, legacy: false };
+    if (scale === OPENPAGERANK_SCALE) return { scale, legacy: false };
+    if (typeof value === 'number' && value > 10) return { scale: 'legacy_0_100', legacy: true };
+    return { scale: scale || 'unknown', legacy: scale !== OPENPAGERANK_SCALE };
+}
+
+/**
+ * Resolve a stored ranking_pages row to a labelled authority reading.
+ * Prefers native 0–10 OpenPageRank; legacy 0–100 transforms are flagged
+ * legacy-unconverted; legacy 0 (the column default) is unavailable, never a
+ * genuine zero.
+ */
+function resolveStoredAuthority(row) {
+    const nativeRaw = row?.openpagerank_decimal;
+    const native = nativeRaw === undefined || nativeRaw === null || nativeRaw === ''
+        ? null : Number(nativeRaw);
+    if (native !== null && Number.isFinite(native)) {
+        return { openPageRank: native, authorityScale: OPENPAGERANK_SCALE, authorityStatus: 'collected' };
+    }
+    const legacyRaw = row?.domain_authority;
+    const legacy = legacyRaw === undefined || legacyRaw === null ? null : Number(legacyRaw);
+    if (legacy !== null && Number.isFinite(legacy) && legacy > 10) {
+        return { openPageRank: null, authorityScale: 'legacy_0_100', authorityStatus: 'legacy-unconverted' };
+    }
+    return { openPageRank: null, authorityScale: null, authorityStatus: 'unavailable' };
 }
 
 
@@ -1240,26 +1447,33 @@ async function enrichKeywordsWithMetrics(suggestions, location = 'India') {
         log.warn({ err: err.message }, 'Failed to fetch bulk volume from Google Ads, falling back to estimation');
     }
 
-    // 1b. Try database cache bulk fetch
+    // 1b. Try database cache bulk fetch (trusted provenance only; unknown rows
+    // fall through to providers rather than surfacing legacy synthetic values)
     let dbCacheMap = new Map();
     try {
         if (keywordsList.length > 0) {
             const placeholders = keywordsList.map((_, idx) => `$${idx + 2}`).join(', ');
             const queryText = `
-                SELECT LOWER(keyword) as key, search_volume, competition, cpc, difficulty 
-                FROM keywords 
+                SELECT LOWER(keyword) as key, search_volume, competition, cpc, difficulty,
+                       data_source, is_real, updated_at
+                FROM keywords
                 WHERE LOWER(location) = LOWER($1) AND LOWER(keyword) IN (${placeholders})
             `;
             const queryParams = [location, ...keywordsList.map(k => k.trim().toLowerCase())];
             const res = await db.query(queryText, queryParams);
             for (const row of res.rows) {
+                const assessed = assessKeywordCacheTrust(row);
+                if (!assessed.trusted) continue;
                 dbCacheMap.set(row.key, {
-                    volume: row.search_volume,
-                    competition: row.competition,
-                    cpc: parseFloat(row.cpc),
-                    difficulty: row.difficulty,
+                    volume: assessed.volume,
+                    competition: assessed.competition,
+                    cpc: assessed.cpc,
+                    difficulty: assessed.difficulty,
                     source: 'database_cache',
-                    isReal: true
+                    dataSource: assessed.dataSource,
+                    isReal: true,
+                    collectedAt: assessed.collectedAt,
+                    isStale: assessed.stale,
                 });
             }
         }
@@ -1277,12 +1491,17 @@ async function enrichKeywordsWithMetrics(suggestions, location = 'India') {
             const adsData = googleAdsMap.get(key);
             enriched.push({
                 ...suggestion,
-                volume: adsData.volume || 0,
-                competition: adsData.competition || 'unknown',
-                competitionIndex: adsData.competitionIndex || 0,
-                cpc: adsData.cpc || 0,
-                cpcRange: adsData.cpcRange || { low: 0, high: 0 },
-                difficulty: Math.round(((adsData.competitionIndex || 0) / 100) * 70 + 15),
+                volume: adsData.volume ?? null,
+                adsCompetition: adsData.adsCompetition ?? adsData.competition ?? null,
+                competition: adsData.competition ?? null,
+                competitionIndex: adsData.competitionIndex ?? null,
+                // Actual average CPC unavailable; keep bid midpoint/range separately.
+                cpc: null,
+                cpcBidMidpoint: adsData.cpcBidMidpoint ?? null,
+                cpcRange: adsData.cpcRange ?? null,
+                // Organic difficulty is not derivable from Ads auction pressure.
+                difficulty: null,
+                difficultySource: 'unavailable',
                 monthlyTrend: adsData.monthlyTrend || [],
                 intent: analyzeKeywordIntent(suggestion.keyword),
                 isReal: true,
@@ -1292,16 +1511,18 @@ async function enrichKeywordsWithMetrics(suggestions, location = 'India') {
             const cacheData = dbCacheMap.get(key);
             enriched.push({
                 ...suggestion,
-                volume: cacheData.volume || 0,
-                competition: cacheData.competition || 'unknown',
-                competitionIndex: 0,
-                cpc: cacheData.cpc || 0,
-                cpcRange: { low: cacheData.cpc || 0, high: cacheData.cpc || 0 },
-                difficulty: cacheData.difficulty || 0,
+                volume: cacheData.volume ?? null,
+                competition: cacheData.competition ?? null,
+                competitionIndex: null,
+                cpc: cacheData.cpc ?? null,
+                cpcRange: null,
+                difficulty: cacheData.difficulty ?? null,
                 monthlyTrend: [],
                 intent: analyzeKeywordIntent(suggestion.keyword),
                 isReal: true,
-                source: 'database_cache'
+                source: 'database_cache',
+                collectedAt: cacheData.collectedAt || null,
+                isStale: cacheData.isStale || false,
             });
         } else {
             missingKeywords.push(suggestion);
@@ -1315,49 +1536,62 @@ async function enrichKeywordsWithMetrics(suggestions, location = 'India') {
         const chunkPromises = chunk.map(async (suggestion) => {
             try {
                 const est = await estimateSearchVolume(suggestion.keyword, location);
-                // Save to database cache
-                try {
-                    await db.query(
-                        `INSERT INTO keywords (keyword, location, search_volume, competition, cpc, difficulty)
-                         VALUES ($1, $2, $3, $4, $5, $6)
-                         ON CONFLICT (keyword, location) DO UPDATE SET
-                             search_volume = $3,
-                             competition = $4,
-                             cpc = $5,
-                             difficulty = $6,
-                             updated_at = NOW()`,
-                        [suggestion.keyword, location, est.volume || 0, est.competition || 'unknown', est.cpc || 0, est.difficulty || 0]
-                    );
-                } catch (dbErr) {
-                    log.warn({ err: dbErr.message, keyword: suggestion.keyword }, 'failed to save estimated keyword to cache');
+                // Cache only provider-reported metrics with provenance. Observed
+                // nulls, unavailable results and stale fallbacks are never written
+                // back: writing them would refresh updated_at and launder stale or
+                // unknown values as fresh. Historical rows are preserved untouched.
+                if (est.source === 'google_ads_keyword_planner' && est.isReal === true
+                    && est.volume !== null && est.volume !== undefined) {
+                    try {
+                        await db.query(
+                            `INSERT INTO keywords (keyword, location, search_volume, competition, cpc, difficulty, data_source, is_real, collected_at)
+                             VALUES ($1, $2, $3, $4, $5, $6, 'google_ads_keyword_planner', TRUE, NOW())
+                             ON CONFLICT (keyword, location) DO UPDATE SET
+                                 search_volume = EXCLUDED.search_volume,
+                                 competition = EXCLUDED.competition,
+                                 cpc = EXCLUDED.cpc,
+                                 difficulty = EXCLUDED.difficulty,
+                                 data_source = 'google_ads_keyword_planner',
+                                 is_real = TRUE,
+                                 collected_at = NOW(),
+                                 updated_at = NOW()`,
+                            [suggestion.keyword, location, est.volume, est.competition, est.cpc, est.difficulty]
+                        );
+                    } catch (dbErr) {
+                        log.warn({ err: dbErr.message, keyword: suggestion.keyword }, 'failed to save trusted keyword metrics to cache');
+                    }
                 }
 
                 return {
                     ...suggestion,
-                    volume: est.volume || 0,
-                    competition: est.competition || 'unknown',
-                    competitionIndex: est.competitionIndex || 0,
-                    cpc: est.cpc || 0,
-                    cpcRange: est.cpcRange || { low: 0, high: 0 },
-                    difficulty: est.difficulty || 0,
+                    volume: est.volume ?? null,
+                    adsCompetition: est.adsCompetition ?? est.competition ?? null,
+                    competition: est.competition ?? null,
+                    competitionIndex: est.competitionIndex ?? null,
+                    cpc: est.cpc ?? null,
+                    cpcBidMidpoint: est.cpcBidMidpoint ?? null,
+                    cpcRange: est.cpcRange ?? null,
+                    difficulty: est.difficulty ?? null,
                     monthlyTrend: est.monthlyTrend || [],
                     intent: analyzeKeywordIntent(suggestion.keyword),
-                    isReal: false,
-                    source: est.source || 'estimation'
+                    isReal: est.isReal ?? false,
+                    source: est.source || 'unavailable',
+                    collectedAt: est.collectedAt || null,
+                    isStale: est.isStale || false,
                 };
             } catch (err) {
                 return {
                     ...suggestion,
-                    volume: 0,
-                    competition: 'unknown',
-                    competitionIndex: 0,
-                    cpc: 0,
-                    cpcRange: { low: 0, high: 0 },
-                    difficulty: 0,
+                    volume: null,
+                    competition: null,
+                    competitionIndex: null,
+                    cpc: null,
+                    cpcRange: null,
+                    difficulty: null,
                     monthlyTrend: [],
                     intent: analyzeKeywordIntent(suggestion.keyword),
                     isReal: false,
-                    source: 'failed'
+                    source: 'unavailable'
                 };
             }
         });
@@ -1365,8 +1599,8 @@ async function enrichKeywordsWithMetrics(suggestions, location = 'India') {
         enriched.push(...chunkResults);
     }
 
-    // Sort by volume descending
-    return enriched.sort((a, b) => (b.volume || 0) - (a.volume || 0));
+    // Sort by volume descending (nulls last)
+    return enriched.sort((a, b) => ((b.volume ?? -1)) - ((a.volume ?? -1)));
 }
 
 // ─── Advanced Keyword Research ───
@@ -1388,6 +1622,9 @@ async function advancedKeywordResearch(keyword, options = {}) {
     // Get base keyword data
     const volumeData = await estimateSearchVolume(keyword, location);
     const serpResults = await getSERPResults(keyword, location, numResults);
+    // Search context comes from the executed provider request (never invented).
+    const searchContext = serpResults.searchContext || null;
+    const serpCollectedAt = searchContext?.provider ? new Date().toISOString() : null;
     
     // Analyze intent
     const intent = includeIntent ? analyzeKeywordIntent(keyword) : null;
@@ -1419,15 +1656,25 @@ async function advancedKeywordResearch(keyword, options = {}) {
             display: formatLocationDisplay(locationConfig),
         },
         metrics: {
-            searchVolume: volumeData.volume,
-            competition: volumeData.competition,
+            searchVolume: volumeData.volume ?? null,
+            // Google Ads advertiser competition; organic difficulty is separate and often unavailable.
+            adsCompetition: volumeData.adsCompetition ?? volumeData.competition ?? null,
+            competition: volumeData.competition ?? null,
+            competitionIndex: volumeData.competitionIndex ?? null,
             cpc: {
-                estimated: volumeData.cpc,
-                range: estimateCPCRange(volumeData.competition, intent),
+                // Actual average CPC is unavailable; expose the bid range midpoint only when real.
+                estimated: null,
+                bidMidpoint: volumeData.cpcBidMidpoint ?? volumeData.cpc ?? null,
+                range: volumeData.cpcRange ?? null,
             },
-            difficulty: volumeData.difficulty,
+            difficulty: volumeData.difficulty ?? null,
+            difficultySource: volumeData.difficulty === null || volumeData.difficulty === undefined
+                ? 'unavailable'
+                : volumeData.difficultySource || 'unknown',
             opportunityScore,
-            resultCount: volumeData.resultCount || 0,
+            resultCount: volumeData.resultCount ?? null,
+            dataSource: volumeData.source || 'unavailable',
+            isReal: volumeData.isReal ?? false,
         },
         competitors: serpResults.map(r => ({
             domain: r.domain,
@@ -1436,6 +1683,9 @@ async function advancedKeywordResearch(keyword, options = {}) {
             title: r.title,
             description: r.description,
         })),
+        // Executed-request context for these competitor observations.
+        searchContext,
+        serpCollectedAt,
         intent: intent ? {
             primary: intent.primary,
             secondary: intent.secondary,
@@ -1448,6 +1698,7 @@ async function advancedKeywordResearch(keyword, options = {}) {
             details: serpFeatures.details,
             competition: serpFeatures.competition,
             richResultsOpportunity: serpFeatures.richOpportunity,
+            provenance: serpFeatures.provenance || 'unavailable',
         } : null,
         contentGaps: contentGaps ? {
             questionsNotAnswered: contentGaps.questions,
@@ -1457,19 +1708,25 @@ async function advancedKeywordResearch(keyword, options = {}) {
         } : null,
         topPagesAnalysis: topPagesAnalysis ? {
             averageWordCount: topPagesAnalysis.avgWordCount,
+            measuredPages: topPagesAnalysis.measuredPages,
             averageH2Count: topPagesAnalysis.avgH2Count,
             commonHeadings: topPagesAnalysis.commonHeadings,
-            averageDA: topPagesAnalysis.avgDA,
+            averageOpenPageRank: topPagesAnalysis.avgOpenPageRank ?? null,
+            authorityScale: topPagesAnalysis.authorityScale || OPENPAGERANK_SCALE,
             recommendations: topPagesAnalysis.recommendations,
         } : null,
         relatedKeywords: relatedKeywords.slice(0, 15).map(k => ({
             keyword: k.keyword,
             type: k.type,
-            volume: k.volume || 0,
-            competition: k.competition || 'unknown',
-            cpc: k.cpc || 0,
-            difficulty: k.difficulty || 0,
+            volume: k.volume ?? null,
+            competition: k.competition ?? null,
+            cpc: k.cpc ?? null,
+            cpcBidMidpoint: k.cpcBidMidpoint ?? null,
+            cpcRange: k.cpcRange ?? null,
+            difficulty: k.difficulty ?? null,
             intent: k.intent || analyzeKeywordIntent(k.keyword),
+            dataSource: k.source || 'unavailable',
+            isReal: k.isReal ?? false,
         })),
         multiLocation: multiLocationAnalysis,
         timestamp: new Date().toISOString(),
@@ -1533,142 +1790,115 @@ function analyzeKeywordIntent(keyword) {
     };
 }
 
-// ─── Detect SERP Features ───
+// ─── Detect SERP Features (observed provider data only — never invented) ───
+// Reads features captured from the SERP provider (Serper answerBox/places/PAA/
+// knowledgeGraph/videos attached as serpResults.serpFeatures). Keyword-text
+// heuristics and deterministic-random counts are intentionally not used: when
+// the provider did not return a feature, it is reported as unavailable, not zero.
 async function detectSERPFeatures(keyword, location, serpResults) {
+    const observed = Array.isArray(serpResults) ? serpResults.serpFeatures : null;
+    if (!observed) {
+        return {
+            features: {
+                featuredSnippet: null,
+                peopleAlsoAsk: null,
+                localPack: null,
+                imagePack: null,
+                videoResults: null,
+                shoppingResults: null,
+                knowledgeGraph: null,
+                topStories: null,
+                twitterCards: null,
+                jobListing: null,
+                eventListing: null,
+            },
+            details: {},
+            competition: null,
+            richOpportunity: null,
+            provenance: 'unavailable: no observed SERP feature payload for this query',
+        };
+    }
+
     const features = {
-        featuredSnippet: false,
-        peopleAlsoAsk: false,
-        localPack: false,
-        imagePack: false,
-        videoResults: false,
-        shoppingResults: false,
-        knowledgeGraph: false,
-        topStories: false,
-        twitterCards: false,
-        jobListing: false,
-        eventListing: false,
+        featuredSnippet: observed.hasAnswerBox === true,
+        peopleAlsoAsk: observed.hasPeopleAlsoAsk === true,
+        localPack: observed.hasLocalPack === true,
+        imagePack: null,
+        videoResults: observed.hasVideos === true,
+        shoppingResults: null,
+        knowledgeGraph: observed.hasKnowledgeGraph === true,
+        topStories: null,
+        twitterCards: null,
+        jobListing: null,
+        eventListing: null,
     };
-    
+
     const details = {};
-    
-    // Analyze SERP results for feature indicators
-    const topDomains = serpResults.slice(0, 10).map(r => r.domain);
-    const topTitles = serpResults.slice(0, 5).map(r => String(r.title)).join(' ').toLowerCase();
-    const topDescriptions = serpResults.slice(0, 5).map(r => String(r.description)).join(' ').toLowerCase();
-    const combined = topTitles + ' ' + topDescriptions;
-    
-    // Detect based on keyword patterns
-    const lower = keyword.toLowerCase();
-    
-    // Featured snippet indicators
-    if (lower.startsWith('what is') || lower.startsWith('how to') || lower.startsWith('why')) {
-        features.featuredSnippet = true;
-    }
-    
-    // People Also Ask
-    if (lower.startsWith('how') || lower.startsWith('what') || lower.startsWith('why') || lower.startsWith('can')) {
-        features.peopleAlsoAsk = true;
-        const randPaa = getDeterministicRandom(keyword, 'serp_paa');
-        details.peopleAlsoAskCount = Math.floor(randPaa * 5) + 3;
-    }
-    
-    // Local pack indicators
-    const localKeywords = ['near me', 'nearby', 'in bangalore', 'in mumbai', 'in delhi', 'in chennai', 'in hyderabad', 'in pune', 'best restaurant', 'restaurant near', 'hotel near', 'clinic', 'doctor', 'salon'];
-    if (localKeywords.some(k => lower.includes(k))) {
-        features.localPack = true;
-        const randLocal = getDeterministicRandom(keyword, 'serp_local');
-        details.localPackCount = Math.floor(randLocal * 3) + 3;
-    }
-    
-    // Image pack
-    const imageKeywords = ['images', 'pictures', 'photos', 'wallpaper', 'design', 'logo', 'food', 'dress', 'shoes'];
-    if (imageKeywords.some(k => lower.includes(k)) || combined.includes('image')) {
-        features.imagePack = true;
-    }
-    
-    // Video results
-    const videoKeywords = ['video', 'tutorial', 'how to', 'review', 'unboxing', 'trailer', 'movie'];
-    if (videoKeywords.some(k => lower.includes(k))) {
-        features.videoResults = true;
-        const randVideo = getDeterministicRandom(keyword, 'serp_video');
-        details.videoCount = Math.floor(randVideo * 3) + 1;
-    }
-    
-    // Shopping/Product
-    const shopKeywords = ['buy', 'price', 'cost', 'best', 'top 10', 'review', 'amazon', 'flipkart'];
-    if (shopKeywords.some(k => lower.includes(k))) {
-        features.shoppingResults = true;
-        const randShopping = getDeterministicRandom(keyword, 'serp_shopping');
-        details.shoppingAds = Math.floor(randShopping * 4) + 2;
-    }
-    
-    // Knowledge graph
-    const kgKeywords = ['who is', 'who was', 'what is', 'when was', 'where is', 'population', 'height', 'age'];
-    if (kgKeywords.some(k => lower.includes(k))) {
-        features.knowledgeGraph = true;
-    }
-    
-    // Job listings
-    if (lower.includes('jobs') || lower.includes('careers') || lower.includes('hiring')) {
-        features.jobListing = true;
-    }
-    
-    // Events
-    const eventKeywords = ['event', 'conference', 'workshop', 'seminar', '2024', '2025'];
-    if (eventKeywords.some(k => lower.includes(k))) {
-        features.eventListing = true;
-    }
-    
-    // Count detected features
-    const detectedFeatures = Object.entries(features).filter(([k, v]) => v === true).map(([k]) => k);
-    
-    // Calculate rich results opportunity
-    const richOpportunity = detectedFeatures.length === 0 ? 'high' : 
-                           detectedFeatures.length <= 2 ? 'medium' : 'low';
-    
+    if (Array.isArray(observed.peopleAlsoAsk)) details.peopleAlsoAskCount = observed.peopleAlsoAsk.length;
+    if (Array.isArray(observed.localPack)) details.localPackCount = observed.localPack.length;
+
+    const observedTrue = Object.values(features).filter((v) => v === true).length;
+    const observedFalse = Object.values(features).filter((v) => v === false).length;
+    const richOpportunity = observedTrue === 0 && observedFalse > 0 ? 'high'
+        : observedTrue <= 2 ? 'medium'
+        : 'low';
+
     return {
         features,
         details,
-        competition: features.featuredSnippet || features.peopleAlsoAsk ? 'high' : 'medium',
+        competition: features.featuredSnippet || features.peopleAlsoAsk ? 'high'
+            : observedTrue === 0 ? 'low' : 'medium',
         richOpportunity,
+        provenance: 'observed: SERP provider payload',
     };
 }
 
-// ─── Calculate Opportunity Score ───
+// ─── Calculate Opportunity Score (null when inputs unavailable — never invented) ───
 function calculateOpportunityScore(volumeData, serpResults, intent, serpFeatures) {
+    const volume = volumeData?.volume;
+    const difficulty = volumeData?.difficulty;
+    const adsCompetition = volumeData?.competition ?? volumeData?.adsCompetition;
+    const cpcValue = volumeData?.cpc ?? volumeData?.cpcBidMidpoint ?? null;
+    // Without a real volume signal there is no defensible opportunity score.
+    if (volume === null || volume === undefined) return null;
+
     let score = 0;
-    
+
     // Volume factor (0-30)
-    if (volumeData.volume >= 5000) score += 30;
-    else if (volumeData.volume >= 1000) score += 20;
-    else if (volumeData.volume >= 500) score += 10;
-    else if (volumeData.volume >= 100) score += 5;
-    
-    // Difficulty factor (0-25) - lower difficulty = higher opportunity
-    if (volumeData.difficulty <= 30) score += 25;
-    else if (volumeData.difficulty <= 50) score += 15;
-    else if (volumeData.difficulty <= 70) score += 10;
+    if (volume >= 5000) score += 30;
+    else if (volume >= 1000) score += 20;
+    else if (volume >= 500) score += 10;
+    else if (volume >= 100) score += 5;
+
+    // Difficulty factor (0-25) — only when organic difficulty is actually known.
+    if (difficulty === null || difficulty === undefined) {
+        // No invented difficulty: skip this component rather than guessing.
+    } else if (difficulty <= 30) score += 25;
+    else if (difficulty <= 50) score += 15;
+    else if (difficulty <= 70) score += 10;
     else score += 5;
-    
-    // Competition factor (0-20)
-    if (volumeData.competition === 'low') score += 20;
-    else if (volumeData.competition === 'medium') score += 12;
-    else score += 5;
-    
-    // CPC factor (0-15) - higher CPC = more commercial value
-    if (volumeData.cpc >= 3) score += 15;
-    else if (volumeData.cpc >= 1) score += 10;
-    else if (volumeData.cpc >= 0.5) score += 5;
-    
+
+    // Advertiser competition factor (0-20) — auction pressure, not organic difficulty.
+    if (adsCompetition === 'low') score += 20;
+    else if (adsCompetition === 'medium') score += 12;
+    else if (adsCompetition) score += 5;
+
+    // Commercial value (0-15) — only from a real bid midpoint, never a fabricated CPC.
+    if (cpcValue !== null && cpcValue !== undefined) {
+        if (cpcValue >= 3) score += 15;
+        else if (cpcValue >= 1) score += 10;
+        else if (cpcValue >= 0.5) score += 5;
+    }
+
     // Intent factor (0-10)
     if (intent?.primary === 'transactional') score += 10;
     else if (intent?.primary === 'commercial') score += 7;
     else if (intent?.primary === 'navigational') score += 5;
-    
-    // SERP feature opportunity (0-10)
+
+    // SERP feature opportunity (0-10) — only when observed.
     if (serpFeatures?.richOpportunity === 'high') score += 10;
     else if (serpFeatures?.richOpportunity === 'medium') score += 5;
-    
+
     // Normalize to 0-100
     return Math.min(100, Math.max(0, score));
 }
@@ -1744,6 +1974,7 @@ async function analyzeTopPages(serpResults) {
     for (const result of serpResults) {
         try {
             const analysis = await analyzePageContent(result.url, '');
+            if (analysis.wordCount <= 0) continue;
             analyses.push({
                 url: result.url,
                 domain: result.domain,
@@ -1762,7 +1993,10 @@ async function analyzeTopPages(serpResults) {
         return {
             avgWordCount: 0,
             commonHeadings: [],
-            avgDA: 0,
+            // Authority is not measured here (would require OpenPageRank calls
+            // per page): unavailable, never a zero-filled average.
+            avgOpenPageRank: null,
+            authorityScale: OPENPAGERANK_SCALE,
             recommendations: [],
         };
     }
@@ -1790,9 +2024,12 @@ async function analyzeTopPages(serpResults) {
     
     return {
         avgWordCount,
+        measuredPages: analyses.length,
         avgH2Count: avgH2,
         commonHeadings: extractCommonHeadings(analyses),
-        avgDA: 0,
+        // Authority is not measured here: unavailable, never a zero-filled average.
+        avgOpenPageRank: null,
+        authorityScale: OPENPAGERANK_SCALE,
         recommendations,
     };
 }
@@ -1871,19 +2108,10 @@ function formatLocationDisplay(config) {
 }
 
 function estimateCPCRange(competition, intent) {
-    let min = 0.1;
-    let max = 1.0;
-    
-    if (competition === 'high') { min = 1.0; max = 5.0; }
-    else if (competition === 'medium') { min = 0.5; max = 2.5; }
-    
-    if (intent?.primary === 'transactional') { min *= 1.5; max *= 1.5; }
-    else if (intent?.primary === 'commercial') { min *= 1.2; max *= 1.2; }
-    
-    return {
-        min: parseFloat(min.toFixed(2)),
-        max: parseFloat(max.toFixed(2)),
-    };
+    // No provider bid range is available in this code path, so no range is invented
+    // from competition labels or intent. Callers with real Google Ads cpcRange
+    // should use that payload directly instead of this helper.
+    return null;
 }
 
 function getIntentDescription(intent) {
@@ -1898,15 +2126,30 @@ function getIntentDescription(intent) {
 
 module.exports = {
     estimateSearchVolume,
+    getCachedKeyword,
+    assessKeywordCacheTrust,
+    assessCollectionFreshness,
+    parseCollectionTime,
+    KEYWORD_CACHE_TTL_MS,
+    CLOCK_SKEW_TOLERANCE_MS,
+    TRUSTED_KEYWORD_SOURCES,
+    getLocationConfig,
     getSERPResults,
     analyzePageContent,
     getDomainAuthority,
+    getOpenPageRank,
+    describeAuthorityScale,
+    resolveStoredAuthority,
+    OPENPAGERANK_SCALE,
+    OPENPAGERANK_PROVIDER,
 
     getKeywordSuggestions,
     advancedKeywordResearch,
     analyzeKeywordIntent,
     detectSERPFeatures,
     enrichKeywordsWithMetrics,
+    calculateOpportunityScore,
+    estimateCPCRange,
 
     // Exposed for ranked-keywords + other raw-SERP callers
     postSerperSearch,

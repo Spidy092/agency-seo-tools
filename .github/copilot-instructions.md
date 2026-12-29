@@ -39,3 +39,6 @@
 - When changing API response shapes, check `public/js/app.js` and the relevant EJS templates because the frontend is tightly coupled to current JSON field names.
 - When changing social publishing or OAuth logic, review both the route handlers in `src/routes/social/` and token refresh behavior in `src/services/platforms/index.js`.
 - When adding startup-dependent behavior, consider the cron jobs and auth hook in `index.js`; many bugs here affect the whole app, not one feature.
+
+
+

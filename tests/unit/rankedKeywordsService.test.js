@@ -1,5 +1,4 @@
 // Mock heavy deps so the service loads in isolation
-/* global afterEach */
 
 vi.mock('axios');
 vi.mock('../../src/utils/logger', () => ({

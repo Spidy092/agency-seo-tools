@@ -5,6 +5,7 @@
  * for a single project.
  */
 
+const { buildDataEvidence, readSearchEvidenceRows, readGa4Evidence, readSavedPageSpeed } = require('../services/dataEvidence');
 const { createLogger } = require('../utils/logger');
 const { syncGscPerformance, isoDate, buildSummary } = require('../services/gscService');
 const { checkProjectRankings } = require('../workers/rankTracker');
@@ -20,6 +21,13 @@ const PROJECT_TYPES = new Set([
     'competitor-gap',
     'service-pages',
 ]);
+
+// Project discoveries are private to their project. Only unscoped legacy SERP
+// rows are shared across projects that track the same keyword.
+const PROJECT_COMPETITOR_SCOPE = `(
+    (c.project_id = $1 AND c.agency_id = $2)
+    OR (c.project_id IS NULL AND c.agency_id IS NULL)
+)`;
 
 function normalizeDomain(input) {
     if (!input) return null;
@@ -158,7 +166,7 @@ async function projectDashboardRoutes(fastify, options) {
 
             const targetDomain = normalizeDomain(project.client_website);
 
-            const [keywordsRes, ranksRes, historyRes, alertsRes, techRes, competitorRes, gscRes, rankedKwRes] = await Promise.all([
+            const [keywordsRes, ranksRes, historyRes, alertsRes, techRes, competitorRes, gscRes, rankedKwRes, ga4, pageSpeed] = await Promise.all([
                 db.query(
                     `SELECT pk.id AS link_id, pk.intent, pk.priority_score, pk.notes, pk.created_at AS linked_at,
                             k.id AS keyword_id, k.keyword, k.location, k.search_volume,
@@ -199,10 +207,12 @@ async function projectDashboardRoutes(fastify, options) {
                         `SELECT id, site_url, overall_score, pages_crawled, created_at,
                                 summary, issues
                          FROM technical_audits
-                         WHERE site_url ILIKE $1 OR site_url ILIKE $2
+                         WHERE (site_url ILIKE $1 OR site_url ILIKE $2)
+                           AND agency_id = $3 AND client_id = $4
+                           AND (project_id = $5 OR project_id IS NULL)
                          ORDER BY created_at DESC
                          LIMIT 5`,
-                        [`%${targetDomain}%`, `%www.${targetDomain}%`]
+                        [`%${targetDomain}%`, `%www.${targetDomain}%`, ctx.agencyId, project.client_id, id]
                     )
                     : Promise.resolve({ rows: [] }),
                 db.query(
@@ -212,20 +222,13 @@ async function projectDashboardRoutes(fastify, options) {
                             MAX(c.discovered_at) AS latest_discovered_at
                      FROM competitors c
                      WHERE c.keyword_id IN (SELECT keyword_id FROM seo_project_keywords WHERE project_id = $1)
+                       AND ${PROJECT_COMPETITOR_SCOPE}
                      GROUP BY c.domain
                      ORDER BY keyword_count DESC, avg_position ASC
                      LIMIT 10`,
-                    [id]
+                    [id, ctx.agencyId]
                 ),
-                db.query(
-                    `SELECT *
-                     FROM gsc_search_analytics
-                     WHERE client_id = $1
-                       AND date_start = (SELECT MAX(date_start) FROM gsc_search_analytics WHERE client_id = $1)
-                     ORDER BY impressions DESC
-                     LIMIT 1200`,
-                    [project.client_id]
-                ).catch(() => ({ rows: [] })),
+                readSearchEvidenceRows(db, project.client_id),
                 // Ranked keywords (cache-first). Tolerant of any failure —
                 // we never want a missing snapshot to break the dashboard.
                 rankedKeywords.getRankedKeywords(db, {
@@ -237,6 +240,8 @@ async function projectDashboardRoutes(fastify, options) {
                     log.warn({ err: err.message, projectId: id }, 'ranked-keywords lookup failed inside dashboard; returning empty');
                     return { source: 'none', url: '', count: 0, keywords: [], checkedAt: null, cached: false };
                 }),
+                readGa4Evidence(db, project.client_id, ctx.agencyId),
+                readSavedPageSpeed(db, project.client_id, ctx.agencyId, id),
             ]);
 
             const rankByKeyword = new Map();
@@ -261,28 +266,34 @@ async function projectDashboardRoutes(fastify, options) {
                     }
                 }
 
-                return {
-                    id: kw.keyword_id,
-                    linkId: kw.link_id,
-                    keyword: kw.keyword,
-                    location: kw.location,
-                    intent: kw.intent,
-                    priorityScore: parseInt(kw.priority_score, 10) || 0,
-                    notes: kw.notes,
-                    searchVolume: parseInt(kw.search_volume, 10) || 0,
-                    competition: kw.competition,
-                    cpc: parseFloat(kw.cpc) || 0,
-                    difficulty: parseInt(kw.difficulty, 10) || 0,
-                    rank: rank ? {
-                        position: rank.rank_position,
-                        url: rank.url,
-                        checkedAt: rank.checked_at,
-                    } : null,
-                    change,
-                };
-            });
+            const toNullInt = (v) => (v === null || v === undefined || v === '' ? null : (Number.isFinite(parseInt(v, 10)) ? parseInt(v, 10) : null));
+            const toNullFloat = (v) => (v === null || v === undefined || v === '' ? null : (Number.isFinite(parseFloat(v)) ? parseFloat(v) : null));
+            return {
+                id: kw.keyword_id,
+                linkId: kw.link_id,
+                keyword: kw.keyword,
+                location: kw.location,
+                intent: kw.intent,
+                priorityScore: parseInt(kw.priority_score, 10) || 0,
+                notes: kw.notes,
+                searchVolume: toNullInt(kw.search_volume),
+                competition: kw.competition === 'unknown' ? null : (kw.competition ?? null),
+                cpc: toNullFloat(kw.cpc),
+                difficulty: toNullInt(kw.difficulty),
+                rank: rank ? {
+                    position: rank.rank_position,
+                    url: rank.url,
+                    checkedAt: rank.checked_at,
+                } : null,
+                change,
+            };
+        });
 
-            const totalSearchVolume = targetKeywords.reduce((sum, k) => sum + (k.searchVolume || 0), 0);
+            // Summed only over keywords with collected volume; unavailable excluded.
+            const volumeCoverage = targetKeywords.filter(k => k.searchVolume !== null).length;
+            const totalSearchVolume = volumeCoverage > 0
+                ? targetKeywords.reduce((sum, k) => sum + (k.searchVolume ?? 0), 0)
+                : null;
             const rankedTargetKeywords = targetKeywords.filter(k => k.rank && k.rank.position > 0);
             const unranked = targetKeywords.length - rankedTargetKeywords.length;
             const top10 = rankedTargetKeywords.filter(k => k.rank.position <= 10).length;
@@ -401,6 +412,7 @@ async function projectDashboardRoutes(fastify, options) {
                 summary: {
                     keywordCount: targetKeywords.length,
                     totalSearchVolume,
+                    searchVolumeCoverage: volumeCoverage,
                     rankedKeywords: rankedTargetKeywords.length,
                     unranked,
                     top3,
@@ -418,6 +430,10 @@ async function projectDashboardRoutes(fastify, options) {
                     lowCtrOpportunities: gscSummary?.lowCtrPages?.length || 0,
                     quickWinKeywords: gscSummary?.quickWinKeywords?.length || 0,
                 },
+                evidence: buildDataEvidence({
+                    technicalAudits: techRes.rows, rankings: ranksRes.rows,
+                    gscRows: gscRes.rows, gscReadFailed: gscRes.readFailed, ga4, pageSpeed,
+                }),
                 targetKeywords,
                 contentGaps,
                 topCompetitors,
@@ -557,20 +573,25 @@ async function projectDashboardRoutes(fastify, options) {
         try {
             const projectRes = await db.query(`SELECT p.id FROM seo_projects p JOIN seo_clients c ON c.id = p.client_id WHERE p.id = $1 AND c.agency_id = $2`, [id, ctx.agencyId]);
             if (!projectRes.rows.length) return reply.code(404).send({ error: 'Project not found' });
-            const count = await db.query(`SELECT COUNT(DISTINCT c.domain) AS total FROM competitors c JOIN seo_project_keywords spk ON spk.keyword_id = c.keyword_id WHERE spk.project_id = $1`, [id]);
+            const count = await db.query(
+                `SELECT COUNT(DISTINCT c.domain) AS total
+                 FROM competitors c JOIN seo_project_keywords spk ON spk.keyword_id = c.keyword_id
+                 WHERE spk.project_id = $1 AND ${PROJECT_COMPETITOR_SCOPE}`,
+                [id, ctx.agencyId]
+            );
             const result = await db.query(
                 `SELECT c.domain, COUNT(DISTINCT c.keyword_id) AS keyword_overlap,
                         ROUND(AVG(c.rank_position)::numeric, 1) AS avg_position,
                         MIN(c.rank_position) AS best_position,
                         MAX(c.discovered_at) AS latest_discovered_at
                  FROM competitors c JOIN seo_project_keywords spk ON spk.keyword_id = c.keyword_id
-                 WHERE spk.project_id = $1
+                 WHERE spk.project_id = $1 AND ${PROJECT_COMPETITOR_SCOPE}
                  GROUP BY c.domain
                  ORDER BY keyword_overlap DESC, avg_position ASC
-                 LIMIT $2 OFFSET $3`,
-                [id, limit, offset]
+                 LIMIT $3 OFFSET $4`,
+                [id, ctx.agencyId, limit, offset]
             );
-            return { success: true, competitors: result.rows, total: parseInt(count.rows[0].total, 10) || 0, limit, offset };
+            return { success: true, competitors: result.rows, total: parseInt(count.rows[0].total, 10) || 0, limit, offset, scope: 'Sampled project keywords; project discoveries plus unscoped legacy shared rows' };
         } catch (err) {
             log.error({ err: err.message, projectId: id }, 'failed to load project competitors');
             return reply.code(500).send({ error: err.message });
@@ -591,15 +612,33 @@ async function projectDashboardRoutes(fastify, options) {
             if (!projectRes.rows.length) return reply.code(404).send({ error: 'Project not found' });
             const project = projectRes.rows[0];
             const domain = normalizeDomain(project.tracking_domain || project.website_url);
+            const technicalCounts = async () => {
+                if (!domain) return { rows: [{ total: 0, last_run_at: null }] };
+                // Agency-scoped with exact hostname matching in JS: SQL
+                // substring matching would count audits for notexample.com.
+                const res = await db.query(
+                    `SELECT site_url, created_at FROM technical_audits
+                     WHERE agency_id = $1 AND client_id = $2 AND (project_id = $3 OR project_id IS NULL)`,
+                    [ctx.agencyId, project.client_id, id]
+                ).catch(() => ({ rows: [] }));
+                const { extractDomain: extractHost } = require('../utils/domainUtils');
+                const { isSameSite: sameSite } = require('../utils/domainMatch');
+                const matched = res.rows.filter((r) => {
+                    try { return sameSite(extractHost(r.site_url || ''), domain); }
+                    catch { return false; }
+                });
+                const last = matched.map((r) => new Date(r.created_at).getTime()).filter(Number.isFinite).sort((a, b) => b - a)[0];
+                return { rows: [{ total: matched.length, last_run_at: last ? new Date(last).toISOString() : null }] };
+            };
             const [keywords, rankings, onpage, technical, pagespeed, gscRows, ga4Rows, competitors, tasks] = await Promise.all([
                 db.query('SELECT COUNT(*) AS total FROM seo_project_keywords WHERE project_id = $1', [id]),
                 db.query('SELECT COUNT(*) AS total, MAX(checked_at) AS last_checked_at FROM domain_rankings WHERE project_id = $1', [id]),
                 db.query('SELECT COUNT(*) AS total, MAX(created_at) AS last_run_at FROM onpage_audits WHERE project_id = $1', [id]),
-                domain ? db.query('SELECT COUNT(*) AS total, MAX(created_at) AS last_run_at FROM technical_audits WHERE site_url ILIKE $1 OR site_url ILIKE $2', [`%${domain}%`, `%www.${domain}%`]) : Promise.resolve({ rows: [{ total: 0, last_run_at: null }] }),
-                db.query('SELECT COUNT(*) AS total, MAX(created_at) AS last_run_at FROM page_speed_checks WHERE client_id = $1', [project.client_id]),
+                technicalCounts(),
+                db.query('SELECT COUNT(*) AS total, MAX(created_at) AS last_run_at FROM page_speed_checks WHERE client_id = $1 AND project_id = $2 AND agency_id = $3', [project.client_id, id, ctx.agencyId]),
                 db.query('SELECT COUNT(*) AS total, MAX(created_at) AS last_synced_at FROM gsc_search_analytics WHERE client_id = $1', [project.client_id]),
                 db.query('SELECT COUNT(*) AS total, MAX(created_at) AS last_synced_at FROM ga4_page_analytics WHERE client_id = $1', [project.client_id]),
-                db.query('SELECT COUNT(DISTINCT c.domain) AS total FROM competitors c JOIN seo_project_keywords spk ON spk.keyword_id = c.keyword_id WHERE spk.project_id = $1', [id]),
+                db.query(`SELECT COUNT(DISTINCT c.domain) AS total FROM competitors c JOIN seo_project_keywords spk ON spk.keyword_id = c.keyword_id WHERE spk.project_id = $1 AND ${PROJECT_COMPETITOR_SCOPE}`, [id, ctx.agencyId]).catch(() => ({ rows: [{ total: 0 }] })),
                 db.query('SELECT COUNT(*) AS total FROM seo_tasks WHERE project_id = $1', [id]),
             ]);
             const item = (id, label, status, action, meta = {}) => ({ id, label, status, action, ...meta });
@@ -608,7 +647,7 @@ async function projectDashboardRoutes(fastify, options) {
                 item('keywords', 'Project keywords', Number(keywords.rows[0].total) > 0 ? 'complete' : 'required', 'Run keyword research and save keywords to this project', { actionPage: 'research', actionLabel: 'Find keywords', count: Number(keywords.rows[0].total) || 0 }),
                 item('rank-check', 'Project rank check', Number(rankings.rows[0].total) > 0 ? 'complete' : 'recommended', 'Run project rank check', { actionPage: 'tracking', actionType: 'run-rank-check', actionLabel: 'Run check', count: Number(rankings.rows[0].total) || 0, lastRunAt: rankings.rows[0].last_checked_at }),
                 item('onpage', 'On-page SEO audit', Number(onpage.rows[0].total) > 0 ? 'complete' : 'recommended', 'Run on-page audit for priority URL', { actionPage: 'onpage', actionLabel: 'Open audit', lastRunAt: onpage.rows[0].last_run_at }),
-                item('technical', 'Technical and security audit', Number(technical.rows[0].total) > 0 ? 'complete' : 'recommended', 'Run technical audit with security headers enabled', { actionPage: 'technical', actionLabel: 'Open audit', lastRunAt: technical.rows[0].last_run_at }),
+                item('technical', 'Technical and security audit', Number(technical.rows[0].total) > 0 ? 'complete' : 'recommended', 'Run technical audit with security headers enabled', { actionPage: 'technical', actionLabel: 'Open audit', count: Number(technical.rows[0].total), lastRunAt: technical.rows[0].last_run_at }),
                 item('pagespeed', 'PageSpeed / Core Web Vitals', Number(pagespeed.rows[0].total) > 0 ? 'complete' : 'recommended', 'Run PageSpeed check', { actionPage: 'page-speed', actionLabel: 'Open check', lastRunAt: pagespeed.rows[0].last_run_at }),
                 item('gsc', 'Google Search Console', project.gsc_site_url ? (Number(gscRows.rows[0].total) > 0 ? 'complete' : 'recommended') : 'recommended', project.gsc_site_url ? 'Sync GSC data' : 'Connect GSC property', { actionPage: 'search-visibility', actionType: 'gsc', actionLabel: project.gsc_site_url ? 'Open sync' : 'Connect', connected: Boolean(project.gsc_site_url), lastSyncedAt: gscRows.rows[0].last_synced_at }),
                 item('ga4', 'Google Analytics 4', project.ga4_property_id ? (Number(ga4Rows.rows[0].total) > 0 ? 'complete' : 'recommended') : 'recommended', project.ga4_property_id ? 'Sync GA4 data' : 'Connect GA4 property', { actionPage: 'search-visibility', actionType: 'ga4', actionLabel: project.ga4_property_id ? 'Open sync' : 'Connect', connected: Boolean(project.ga4_property_id), lastSyncedAt: ga4Rows.rows[0].last_synced_at }),

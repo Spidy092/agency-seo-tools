@@ -51,15 +51,25 @@ async function analysisRoutes(fastify, options) {
                 }
 
                 // Phase 2: Gather top-10 competitor data for benchmarks
-                const top10Data = [];
+                let serpResults = [];
                 try {
-                    const serpResults = await keywordService.getSERPResults(keyword, 'India', 20);
-                    const myClean = extractDomain(myDomain);
-                    const top10 = serpResults.filter(r => !r.domain?.includes(myClean)).slice(0, 10);
-                    for (const entry of top10) {
+                    serpResults = await keywordService.getSERPResults(keyword, 'India', 20);
+                } catch (serpErr) {
+                    log.warn({ err: serpErr.message }, 'SERP results fetch failed (non-fatal)');
+                }
+
+                const top10Data = [];
+                const myClean = extractDomain(myDomain);
+                const top10 = (serpResults || []).filter(r => !r.domain?.includes(myClean)).slice(0, 10);
+
+                const top10Results = await Promise.allSettled(
+                    top10.map(async (entry) => {
                         try {
-                            const page = await keywordService.analyzePageContent(entry.url, keyword);
-                            top10Data.push({
+                            const [page, domainAuthority] = await Promise.all([
+                                keywordService.analyzePageContent(entry.url, keyword),
+                                keywordService.getDomainAuthority(entry.domain),
+                            ]);
+                            return {
                                 domain: entry.domain,
                                 position: entry.position,
                                 wordCount: page.wordCount || 0,
@@ -67,15 +77,19 @@ async function analysisRoutes(fastify, options) {
                                 internalLinks: page.seoElements?.internalLinks || 0,
                                 headingCount: page.seoElements?.headings?.h2 || 0,
                                 schemaCount: page.seoElements?.schemaDetails?.detectedTypes?.length || 0,
-                                domainAuthority: await keywordService.getDomainAuthority(entry.domain),
-                            });
+                                domainAuthority,
+                            };
                         } catch (pageErr) {
-                            top10Data.push({ domain: entry.domain, error: pageErr.message });
+                            return { domain: entry.domain, error: pageErr.message };
                         }
+                    })
+                );
+
+                top10Results.forEach(res => {
+                    if (res.status === 'fulfilled' && res.value) {
+                        top10Data.push(res.value);
                     }
-                } catch (serpErr) {
-                    log.warn({ err: serpErr.message }, 'top-10 data gathering failed (non-fatal)');
-                }
+                });
 
                 // Phase 2: Optional PageSpeed data
                 let myPageSpeed = null;
@@ -109,23 +123,16 @@ async function analysisRoutes(fastify, options) {
                 comparison.myPage = myPageData ? buildPageSnapshot(myPageData) : null;
                 comparison.competitorPage = competitorPageData ? buildPageSnapshot(competitorPageData) : null;
 
-                // SERP enrichment
-                try {
-                    const serpResults = await keywordService.getSERPResults(keyword, 'India', 20);
-                    const myClean = extractDomain(myDomain);
-                    const compClean = extractDomain(competitorDomain);
-                    const myHit = serpResults.find(r => r.domain?.includes(myClean));
-                    const compHit = serpResults.find(r => r.domain?.includes(compClean));
-                    comparison.serp = {
-                        mine: myHit ? { position: myHit.position, url: myHit.url, title: myHit.title } : null,
-                        competitor: compHit ? { position: compHit.position, url: compHit.url, title: compHit.title } : null,
-                    };
-                } catch (serpErr) {
-                    log.warn({ err: serpErr.message }, 'SERP enrichment failed (non-fatal)');
-                    comparison.serp = { mine: null, competitor: null };
-                }
+                // SERP enrichment (reuses already fetched serpResults, avoiding duplicate external API cost)
+                const compClean = extractDomain(competitorDomain);
+                const myHit = (serpResults || []).find(r => r.domain?.includes(myClean));
+                const compHit = (serpResults || []).find(r => r.domain?.includes(compClean));
+                comparison.serp = {
+                    mine: myHit ? { position: myHit.position, url: myHit.url, title: myHit.title } : null,
+                    competitor: compHit ? { position: compHit.position, url: compHit.url, title: compHit.title } : null,
+                };
 
-                // Store comparison
+                // Store comparison (including partial/failed comparisons so prior evidence is preserved)
                 const keywordResult = await db.query(
                     'SELECT id FROM keywords WHERE keyword = $1 LIMIT 1',
                     [keyword]
@@ -144,6 +151,15 @@ async function analysisRoutes(fastify, options) {
                             JSON.stringify(comparison.suggestions),
                         ]
                     );
+                }
+
+                if (comparison?.error || comparison?.status === 'failed') {
+                    return reply.code(502).send({
+                        success: false,
+                        error: 'Comparison partially failed but observations are preserved',
+                        detail: comparison.error,
+                        comparison,
+                    });
                 }
 
                 return {
@@ -195,6 +211,15 @@ async function analysisRoutes(fastify, options) {
                     serpResults
                 );
 
+                if (report?.error || report?.status === 'failed') {
+                    return reply.code(502).send({
+                        success: false,
+                        error: 'Report partially failed but observations are preserved',
+                        detail: report.error,
+                        report,
+                    });
+                }
+
                 return {
                     success: true,
                     report,
@@ -226,19 +251,26 @@ async function analysisRoutes(fastify, options) {
             try {
                 const analysis = await keywordService.analyzePageContent(url, keyword);
                 const domain = extractDomain(url);
-                const da = await keywordService.getDomainAuthority(domain);
+                const opr = await keywordService.getOpenPageRank(domain);
 
                 return {
                     success: true,
                     analysis: {
                         ...analysis,
                         domain,
-                        domainAuthority: da,
+                        domainAuthority: opr.value,
+                        openPageRank: opr.value,
+                        authorityScale: opr.scale,
+                        authorityProvider: opr.provider,
+                        authorityStatus: opr.status,
+                        authorityCheckedAt: opr.collectedAt,
+                        backlinks: null,
+                        backlinkStatus: 'unavailable',
                     },
                 };
             } catch (err) {
                 log.error({ err: err.message }, 'page analysis failed');
-                return reply.code(500).send({ error: err.message });
+                return reply.code(502).send({ error: 'Page analysis failed but prior observations are preserved', detail: err.message });
             }
         },
     });
@@ -323,6 +355,7 @@ async function analysisRoutes(fastify, options) {
                     });
 
                     if (competitorAnalysis) {
+                        const compAuthority = competitorAnalysis.domainAuthority;
                         suggestions.push({
                             priority: 'HIGH',
                             category: 'Benchmark',
@@ -330,7 +363,7 @@ async function analysisRoutes(fastify, options) {
                             details: [
                                 `Their word count: ${competitorAnalysis.wordCount}`,
                                 `Their keyword density: ${competitorAnalysis.keywordAnalysis.density}%`,
-                                `Their DA: ${competitorAnalysis.domainAuthority}`,
+                                `Their OpenPageRank: ${compAuthority ?? 'Unavailable'}${compAuthority !== null && compAuthority !== undefined ? ' (0–10 scale)' : ' — connect OpenPageRank'}`,
                                 'Create content that is 2x better',
                             ],
                             estimatedImpact: 'Higher chance of ranking above them',
@@ -380,11 +413,11 @@ async function analysisRoutes(fastify, options) {
             const params = [ctx.agencyId];
 
             if (domain) {
-                query += ` AND (ar.my_domain = ${params.length + 1} OR ar.competitor_domain = ${params.length + 1})`;
+                query += ` AND (ar.my_domain = $${params.length + 1} OR ar.competitor_domain = $${params.length + 1})`;
                 params.push(domain);
             }
 
-            query += ' ORDER BY ar.created_at DESC LIMIT $' + (params.length + 1);
+            query += ` ORDER BY ar.created_at DESC LIMIT $${params.length + 1}`;
             params.push(limit);
 
             const result = await db.query(query, params);

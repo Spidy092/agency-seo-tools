@@ -5,9 +5,9 @@
                         <div class="card-body page-desc-body">
                             <div class="page-desc-icon"><i class="fas fa-users"></i></div>
                             <div class="page-desc-text">
-                                <strong>What is this?</strong> The Competitors page shows all domains that appeared in Google search results for your researched keywords. 
-                                Every time you research a keyword, the top-ranking websites are tracked here automatically.
-                                Click <strong>View</strong> to see which keywords a competitor ranks for and their positions.
+                                <strong>Observed search competitors</strong>
+                                <p>Overlap counts the tracked keywords on which a domain appeared in the selected sample.</p>
+                                <button type="button" class="btn btn-outline" data-page="project-dashboard">Review project gap evidence</button>
                             </div>
                         </div>
                     </div>
@@ -16,13 +16,13 @@
                         <div class="card-header">
                             <h3>🏆 Top Competing Domains</h3>
                             <div class="card-header-actions">
-                                <select id="competitorProjectSelect" onchange="loadTopCompetitors(1)" style="padding:4px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg-secondary);color:var(--text);font-size:0.875rem;">
+                                <select id="competitorProjectSelect" aria-label="Competitor project" onchange="changeCompetitorProject()" style="padding:4px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg-secondary);color:var(--text);font-size:0.875rem;">
                                     <option value="">All projects</option>
                                 </select>
                             </div>
                         </div>
                         <div class="card-body">
-                            <table class="data-table" id="topCompetitorsTable">
+                            <div class="ed-table-wrap"><table class="data-table" id="topCompetitorsTable">
                                 <thead>
                                     <tr>
                                         <th scope="col">Domain</th>
@@ -33,7 +33,7 @@
                                     </tr>
                                 </thead>
                                 <tbody></tbody>
-                            </table>
+                            </table></div>
                             <div id="topCompetitorsPagination"></div>
                         </div>
                     </div>

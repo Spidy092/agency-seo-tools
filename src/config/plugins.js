@@ -27,17 +27,24 @@ function escapeHtml(value) {
 const PUBLIC_GET_ROUTES = new Set([
     '/login',
     '/register',
+    '/forgot-password',
+    '/reset-password',
     '/health',
     '/health/ready',
+    '/health/live',
     '/social/platforms/meta/callback',
     '/social/platforms/linkedin/callback',
     '/social/platforms/youtube/callback',
+    '/sitemap.xml',
+    '/robots.txt',
+    '/sitemap.xsl',
 ]);
 
 const PUBLIC_PREFIXES = [
     '/public/',
     '/api/agency/validate-invite',
     '/reports/shared/',
+    '/sitemap-',
 ];
 
 /**
@@ -48,7 +55,7 @@ const PUBLIC_PREFIXES = [
  *   - /api/* without session → 401 JSON
  *   - everything else without session → 302 to /login
  */
-function registerAuthHook(fastify) {
+function registerAuthHook(fastify, db) {
     fastify.addHook('preValidation', async (request, reply) => {
         const urlPath = request.url.split('?')[0];
 
@@ -57,7 +64,16 @@ function registerAuthHook(fastify) {
         if (urlPath.startsWith('/api/agency/validate-invite/')) return;
         if (PUBLIC_PREFIXES.some(p => urlPath === p || urlPath.startsWith(p))) return;
 
-        if (!request.session.get('userId')) {
+        const userId = request.session.get('userId');
+        if (userId) {
+            const { rows } = await db.query('SELECT session_version FROM users WHERE id = $1', [userId]);
+            if (!rows.length || rows[0].session_version !== (request.session.get('sessionVersion') ?? 0)) {
+                request.session.delete();
+                if (urlPath.startsWith('/api/')) return reply.code(401).send({ error: 'Unauthorized' });
+                return reply.redirect('/login');
+            }
+        }
+        if (!userId) {
             request.log.info({ url: request.url, routerPath: request.routerPath }, 'Unauthenticated access');
             if (urlPath.startsWith('/api/')) {
                 return reply.code(401).send({ error: 'Unauthorized' });
@@ -86,7 +102,7 @@ async function registerRateLimits(fastify) {
     const RULES = [
         // Strict limit on auth forms
         {
-            match: (url, method) => method === 'POST' && (url === '/login' || url === '/register'),
+            match: (url, method) => method === 'POST' && (['/login', '/register', '/forgot-password', '/reset-password'].includes(url)),
             limit: { max: 10, timeWindow: '1 minute' },
             message: 'Too many attempts. Please wait a minute and try again.',
         },

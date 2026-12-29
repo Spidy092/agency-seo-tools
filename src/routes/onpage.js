@@ -35,6 +35,15 @@ async function onpageRoutes(fastify, options) {
             }
 
             try {
+                if (projectId) {
+                    const { rows } = await db.query(
+                        `SELECT p.id FROM seo_projects p JOIN seo_clients c ON c.id = p.client_id
+                         WHERE p.id = $1 AND c.agency_id = $2
+                           AND ($3 <> 'agent' OR c.assigned_to IS NULL OR c.assigned_to = $4)`,
+                        [projectId, ctx.agencyId, ctx.role, ctx.userId]
+                    );
+                    if (!rows.length) return reply.code(404).send({ error: 'Project not found' });
+                }
                 log.info({ url: url || 'html-paste', keyword }, 'on-page analysis started');
                 const result = await analyzeOnPage(
                     url || html,
@@ -42,19 +51,17 @@ async function onpageRoutes(fastify, options) {
                     !url
                 );
 
+                let auditId = null;
                 if (projectId) {
-                    try {
-                        await db.query(
-                            `INSERT INTO onpage_audits (user_id, project_id, url, keyword, overall_score, summary, issues) 
-                             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-                            [ctx.userId, projectId, url || 'html-paste', keyword, result.score || 0, JSON.stringify(result.summary || {}), JSON.stringify(result.issues || [])]
-                        );
-                    } catch (saveErr) {
-                        log.error({ err: saveErr.message }, 'failed to save onpage audit');
-                    }
+                    const { rows } = await db.query(
+                        `INSERT INTO onpage_audits (user_id, project_id, url, keyword, overall_score, summary, issues)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+                        [ctx.userId, projectId, result.url || 'html-paste', keyword, result.overall,
+                            JSON.stringify({ version: 1, result }), JSON.stringify(result.issues)]
+                    );
+                    auditId = rows[0].id;
                 }
-
-                return { success: true, result };
+                return { success: true, auditId, projectId: projectId || null, result };
             } catch (err) {
                 log.error({ err: err.message }, 'on-page analysis failed');
                 return reply.code(500).send({ error: err.message });
@@ -70,17 +77,46 @@ async function onpageRoutes(fastify, options) {
         
         try {
             const audits = await db.query(
-                `SELECT id, url, keyword, overall_score, summary, created_at
-                 FROM onpage_audits
-                 WHERE project_id = $1 AND user_id = $2
-                 ORDER BY created_at DESC LIMIT 15`,
-                [projectId, ctx.userId]
+                `SELECT oa.id, oa.url, oa.keyword, oa.overall_score, oa.summary, oa.created_at
+                 FROM onpage_audits oa
+                 JOIN seo_projects p ON p.id = oa.project_id
+                 JOIN seo_clients c ON c.id = p.client_id
+                 WHERE oa.project_id = $1 AND c.agency_id = $2
+                 ORDER BY oa.created_at DESC LIMIT 15`,
+                [projectId, ctx.agencyId]
             );
             return { success: true, audits: audits.rows };
         } catch (err) {
             log.error({ err: err.message }, 'Failed to fetch onpage audits');
             return reply.code(500).send({ error: 'Failed to fetch onpage audits' });
         }
+    });
+
+    fastify.post('/api/onpage/audits/:id/tasks', {
+        schema: {
+            params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } },
+            body: { type: 'object', required: ['issueIndex'], properties: { issueIndex: { type: 'integer', minimum: 0, maximum: 999 } } },
+        },
+    }, async (request, reply) => {
+        const ctx = await requireAgencyContext(request, reply, db);
+        if (!ctx) return;
+        const { rows: [task] } = await db.query(
+            `INSERT INTO seo_tasks (user_id, agency_id, client_id, project_id, title, description, category, onpage_audit_id, onpage_issue_index)
+             SELECT $3, c.agency_id, c.id, p.id, LEFT(finding.issue->>'name', 240),
+                    CONCAT_WS(E'\n', 'On-page audit #' || a.id || ' · ' || a.url,
+                        finding.issue->>'desc', finding.issue->>'fix'), 'on-page', a.id, $2
+             FROM onpage_audits a JOIN seo_projects p ON p.id = a.project_id
+             JOIN seo_clients c ON c.id = p.client_id
+             CROSS JOIN LATERAL (SELECT a.issues -> $2::int AS issue) finding
+             WHERE a.id = $1 AND c.agency_id = $4 AND a.summary->>'version' = '1'
+               AND finding.issue->>'severity' IN ('critical', 'important', 'good')
+               AND ($5 <> 'agent' OR c.assigned_to IS NULL OR c.assigned_to = $3)
+             ON CONFLICT (onpage_audit_id, onpage_issue_index) WHERE onpage_audit_id IS NOT NULL
+             DO UPDATE SET onpage_issue_index = EXCLUDED.onpage_issue_index RETURNING id, title, project_id`,
+            [request.params.id, request.body.issueIndex, ctx.userId, ctx.agencyId, ctx.role]
+        );
+        if (!task) return reply.code(404).send({ error: 'Saved project finding not found' });
+        return { success: true, task };
     });
 
     // GET /api/projects/:projectId/suggested-urls
@@ -90,15 +126,13 @@ async function onpageRoutes(fastify, options) {
         const { projectId } = request.params;
 
         try {
-            // First, get client_id and domain for this project
+            // First, get client_id and domain for this project (scoped to agency)
             const projectResult = await db.query(
                 `SELECT p.client_id, c.website_url 
                  FROM seo_projects p 
                  JOIN seo_clients c ON p.client_id = c.id
-                 WHERE p.id = $1 AND p.client_id IN (
-                     SELECT id FROM seo_clients WHERE user_id = $2
-                 )`,
-                [projectId, ctx.userId]
+                 WHERE p.id = $1 AND c.agency_id = $2`,
+                [projectId, ctx.agencyId]
             );
 
             if (!projectResult.rows.length) {
@@ -118,7 +152,7 @@ async function onpageRoutes(fastify, options) {
             );
             gscResult.rows.forEach(r => urls.add(r.page));
 
-            // Fetch from ranking_pages
+            // Fetch from ranking_pages using indexed equality checks
             try {
                 let domain = '';
                 if (website_url) {
@@ -126,12 +160,12 @@ async function onpageRoutes(fastify, options) {
                 }
                 if (domain) {
                     const rpResult = await db.query(
-                        `SELECT DISTINCT url FROM ranking_pages WHERE domain LIKE $1 LIMIT 50`,
-                        [`%${domain}%`]
+                        `SELECT DISTINCT url FROM ranking_pages WHERE domain = $1 OR domain = $2 LIMIT 50`,
+                        [domain, `www.${domain}`]
                     );
                     rpResult.rows.forEach(r => urls.add(r.url));
                 }
-            } catch (e) {
+            } catch {
                 // ignore URL parsing error
             }
 

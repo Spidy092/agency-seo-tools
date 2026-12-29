@@ -1,0 +1,21 @@
+name: Build Evidence Desk EC2 release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release image
+        run: |
+          docker build -t "evidence-desk:$GITHUB_SHA" .
+          docker save "evidence-desk:$GITHUB_SHA" | gzip -1 > evidence-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evidence-ec2-release
+          path: evidence-image.tar.gz
+          retention-days: 2
+          compression-level: 0

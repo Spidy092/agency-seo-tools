@@ -4,7 +4,7 @@ const path = require('path');
 const pipeline = util.promisify(require('stream').pipeline);
 const os = require('os');
 const { uploadFile, deleteFile } = require('../../services/cloudinary');
-const { postToPlatform } = require('../../services/platforms');
+const { claimPost, publishClaimedPost } = require('../../services/socialPublishing');
 const { requireAgencyContext } = require('../../utils/authHelper');
 
 module.exports = async function (fastify, options) {
@@ -83,7 +83,7 @@ module.exports = async function (fastify, options) {
             const caption = body.caption || '';
             const scheduled_at = body.scheduled_at;
 
-            let platformsData = {};
+            const platformsData = {};
             platforms.forEach(p => {
                 platformsData[p] = { caption: body[`caption_${p}`] || caption };
             });
@@ -151,7 +151,7 @@ module.exports = async function (fastify, options) {
         const ctx = await requireAgencyContext(request, reply, db);
         if (!ctx) return;
         try {
-            const result = await db.query('SELECT * FROM posts WHERE id = $1 AND user_id = $2 AND agency_id = $3', [request.params.id, ctx.userId, ctx.agencyId]);
+            const result = await db.query("DELETE FROM posts WHERE id = $1 AND user_id = $2 AND agency_id = $3 AND status <> 'publishing' RETURNING *", [request.params.id, ctx.userId, ctx.agencyId]);
             const post = result.rows[0];
 
             if (!post) {
@@ -159,17 +159,22 @@ module.exports = async function (fastify, options) {
                 return reply.redirect('/social/posts/schedule');
             }
 
-            const urlParts = post.media_url.split('/');
-            const lastPart = urlParts[urlParts.length - 1];
-            const publicId = `social-poster/${lastPart.split('.')[0]}`;
+            if (post.media_url) {
+                try {
+                    const urlParts = post.media_url.split('/');
+                    const lastPart = urlParts[urlParts.length - 1];
+                    const publicId = `social-poster/${lastPart.split('.')[0]}`;
+                    await deleteFile(publicId, post.media_type);
+                } catch (cloudErr) {
+                    request.log.warn(cloudErr, 'Cloudinary file cleanup failed; proceeding with DB deletion');
+                }
+            }
             
-            await deleteFile(publicId, post.media_type);
-            await db.query('DELETE FROM posts WHERE id = $1 AND user_id = $2 AND agency_id = $3', [request.params.id, ctx.userId, ctx.agencyId]);
 
             request.session.set('success', 'Post deleted.');
         } catch (err) {
             request.log.error(err, 'Delete post error');
-            request.session.set('error', 'Error deleting post.');
+            request.session.set('error', 'Error deleting post: ' + err.message);
         }
         return reply.redirect('/social/posts/schedule');
     });
@@ -179,63 +184,17 @@ module.exports = async function (fastify, options) {
         const ctx = await requireAgencyContext(request, reply, db);
         if (!ctx) return;
         try {
-            if (!ctx) return;
-            const { id } = request.params;
-            const userId = ctx.userId;
-            
-            const checkResult = await db.query('SELECT * FROM posts WHERE id = $1 AND user_id = $2 AND agency_id = $3', [id, userId, ctx.agencyId]);
-            const post = checkResult.rows[0];
-
+            const post = await claimPost(db, { ...ctx, id: request.params.id });
             if (!post) {
-                request.session.set('error', 'Post not found.');
+                request.session.set('error', 'Only drafts and pending posts can be published.');
                 return reply.redirect('/social/posts/schedule');
             }
-
-            await db.query('UPDATE posts SET status = $1 WHERE id = $2 AND user_id = $3 AND agency_id = $4', ['publishing', id, userId, ctx.agencyId]);
-
-            const platforms = Object.keys(post.platforms);
-            
-            const results = await Promise.allSettled(
-                platforms.map(async (platform) => {
-                    const { rows: [conn] } = await db.query(
-                        `SELECT * FROM platform_connections WHERE user_id=$1 AND platform=$2 AND agency_id = $3`,
-                        [post.user_id, platform, ctx.agencyId]
-                    );
-                    if (!conn) throw new Error(`No connection for ${platform}`);
-                    const caption = post.platforms[platform]?.caption || post.caption_original;
-                    
-                    const platResult = await postToPlatform(platform, conn, {
-                        mediaUrl: post.media_url, mediaType: post.media_type, caption
-                    });
-                    
-                    await db.query(
-                        `INSERT INTO post_results (post_id, platform, status, platform_post_id) VALUES ($1,$2,'success',$3)`,
-                        [post.id, platform, platResult.platformPostId]
-                    );
-                })
-            );
-            
-            const allOk = results.every(r => r.status === 'fulfilled');
-            await db.query('UPDATE posts SET status=$1 WHERE id=$2 AND user_id=$3 AND agency_id = $4', [allOk ? 'published' : 'failed', post.id, userId, ctx.agencyId]);
-            
-            for (let i = 0; i < results.length; i++) {
-                if (results[i].status === 'rejected') {
-                    await db.query(
-                        `INSERT INTO post_results (post_id, platform, status, error_message) VALUES ($1,$2,'failed',$3)`,
-                        [post.id, platforms[i], results[i].reason?.message]
-                    );
-                }
-            }
-
-            if (allOk) {
-                request.session.set('success', 'Post published successfully!');
-            } else {
-                request.session.set('error', 'Post published with some errors. Check your platform dashboards.');
-            }
-        } catch (err) {
-            request.log.error(err, 'Publish-now error');
-            await db.query('UPDATE posts SET status = $1 WHERE id = $2 AND user_id = $3 AND agency_id = $4', ['failed', request.params.id, ctx.userId, ctx.agencyId]);
-            request.session.set('error', 'Error triggering publish: ' + err.message);
+            const status = await publishClaimedPost(db, post);
+            if (status === 'published') request.session.set('success', 'All platforms returned publication IDs.');
+            else request.session.set('error', 'Review the result for each platform before creating another post.');
+        } catch (error) {
+            request.log.error({ code: error.code }, 'Publish-now error');
+            request.session.set('error', 'Publishing could not be confirmed. Check the platform before trying again.');
         }
         return reply.redirect('/social/posts/schedule');
     });

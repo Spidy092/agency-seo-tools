@@ -47,7 +47,7 @@ describe('humanizerService', () => {
         
         expect(callArgs).toHaveProperty('systemPrompt');
         expect(callArgs).toHaveProperty('prompt');
-        expect(callArgs.systemPrompt).toContain('Naturalness + detector-risk reduction target');
+        expect(callArgs.systemPrompt).toContain('Editorial style review');
         expect(callArgs.prompt).toContain('This is some text that needs to be humanized');
         
         expect(result.refinedText).toBe("This is a natural human rewrite of the text.");

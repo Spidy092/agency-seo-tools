@@ -217,9 +217,13 @@ function calculateWeightedScore(scores, myPage, competitorPage) {
     let confidence = 0;
     let factorsUsed = 0;
 
-    if (scores.domainAuthority) {
+    if (scores.domainAuthority
+        && typeof scores.domainAuthority.mine === 'number'
+        && typeof scores.domainAuthority.competitor === 'number') {
+        // OpenPageRank native scale is 0–10; ×10 rescales the gap to the
+        // 0–100 point space used for score weighting only (display stays 0–10).
         const daDiff = scores.domainAuthority.mine - scores.domainAuthority.competitor;
-        totalScore += daDiff * weights.domainAuthority * 0.5;
+        totalScore += daDiff * 10 * weights.domainAuthority * 0.5;
         confidence += 30;
         factorsUsed++;
     }
@@ -279,7 +283,9 @@ function calculateWeightedScore(scores, myPage, competitorPage) {
         confidence: finalConfidence,
         factorsUsed,
         breakdown: {
-            domainAuthority: scores.domainAuthority ? Math.round(scores.domainAuthority.mine - scores.domainAuthority.competitor) : null,
+            domainAuthority: (typeof scores.domainAuthority?.mine === 'number' && typeof scores.domainAuthority?.competitor === 'number')
+                ? Math.round(scores.domainAuthority.mine - scores.domainAuthority.competitor)
+                : null,
             contentLength: scores.content?.wordCount ? Math.round(scores.content.wordCount.mine - scores.content.wordCount.competitor) : null,
             seoScore: scores.seo?.scores ? Math.round(scores.seo.scores.mine - scores.seo.scores.competitor) : null,
             entityCoverage: scores.entityCoverage?.coveragePct ?? null,
@@ -306,7 +312,16 @@ function computeTop10Benchmarks(competitorDataArray) {
     };
 
     const wordCounts = valid.map(d => d.wordCount || 0).filter(v => v > 0);
-    const das = valid.map(d => d.domainAuthority || 0).filter(v => v > 0);
+    // OpenPageRank native 0–10 decimals; unavailable excluded, never zero-filled.
+    const authorities = valid.map(d => d.domainAuthority).filter(v => typeof v === 'number');
+    const avgAuthority = (arr) => arr.length ? Math.round((arr.reduce((s, v) => s + v, 0) / arr.length) * 10) / 10 : null;
+    const medianAuthority = (arr) => {
+        if (!arr.length) return null;
+        const sorted = [...arr].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        const value = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        return Math.round(value * 10) / 10;
+    };
     const densities = valid.map(d => d.keywordDensity || 0).filter(v => v > 0);
     const internalLinks = valid.map(d => d.internalLinks || 0);
     const headings = valid.map(d => d.headingCount || 0);
@@ -320,11 +335,13 @@ function computeTop10Benchmarks(competitorDataArray) {
             min: Math.min(...wordCounts),
             max: Math.max(...wordCounts),
         },
-        domainAuthority: {
-            average: avg(das),
-            median: median(das),
-            min: Math.min(...das),
-            max: Math.max(...das),
+        openPageRank: {
+            scale: 'opr_0_10',
+            coverage: `${authorities.length} of ${valid.length} with collected OpenPageRank`,
+            average: avgAuthority(authorities),
+            median: medianAuthority(authorities),
+            min: authorities.length ? Math.min(...authorities) : null,
+            max: authorities.length ? Math.max(...authorities) : null,
         },
         keywordDensity: {
             average: densities.length ? parseFloat((densities.reduce((s, v) => s + v, 0) / densities.length).toFixed(2)) : 0,
@@ -367,7 +384,7 @@ async function compareDomains(myDomain, competitorDomain, keyword, myPageData = 
 
         log.info({ myCleanDomain, compCleanDomain }, 'normalized domains for comparison');
 
-        // Get domain authorities
+        // OpenPageRank authority (own provider metric) — null when unavailable, never invented.
         const [myDA, competitorDA] = await Promise.all([
             keywordService.getDomainAuthority(myCleanDomain),
             keywordService.getDomainAuthority(compCleanDomain),
@@ -376,7 +393,10 @@ async function compareDomains(myDomain, competitorDomain, keyword, myPageData = 
         comparison.scores.domainAuthority = {
             mine: myDA,
             competitor: competitorDA,
-            difference: competitorDA - myDA,
+            difference: (typeof myDA === 'number' && typeof competitorDA === 'number') ? competitorDA - myDA : null,
+            provider: 'openpagerank',
+            scale: 'opr_0_10',
+            status: (myDA === null || competitorDA === null) ? 'unavailable' : 'collected',
         };
 
         // If we have page data, compare content + new metrics
@@ -426,13 +446,14 @@ async function compareDomains(myDomain, competitorDomain, keyword, myPageData = 
         comparison.confidence = weightedResult.confidence;
         comparison.scoreBreakdown = weightedResult.breakdown;
 
-        // Perform AI Analysis for expert feedback
+        // Perform AI Analysis for expert feedback (labelled interpretation, not measured fact)
         comparison.aiAnalysis = await aiService.analyzeComparison(comparison);
 
         return comparison;
     } catch (err) {
         log.error({ err: err.message }, 'comparison failed');
-        return { ...comparison, error: err.message };
+        // Recoverable error: preserve partial observations, never return empty success.
+        return { ...comparison, error: err.message, status: 'failed' };
     }
 }
 
@@ -524,7 +545,7 @@ function analyzeKeyDifferences(scores, myPage, competitorPage) {
         
         // Don't add if the gap is too small to mention
         if (factor === 'Keyword Density' && gap < 0.5) return;
-        if (factor === 'Domain Authority' && gap <= 5) return;
+        if (factor === 'OpenPageRank authority' && gap <= 0.5) return;
         if (factor === 'Content Length' && gap < 200) return;
         if (factor === 'Keyword Usage' && gap <= 2) return;
         if (factor === 'SEO Optimization' && gap <= 10) return;
@@ -544,13 +565,13 @@ function analyzeKeyDifferences(scores, myPage, competitorPage) {
         });
     };
 
-    // Domain Authority
-    if (scores.domainAuthority) {
-        addDiff('Domain Authority', 'HIGH', 
-            scores.domainAuthority.mine, 
-            scores.domainAuthority.competitor, 
-            `{winner} has DA {winScore} vs {loser}'s DA {loseScore}. Higher DA means more trust from Google.`, 
-            'DA points'
+    // OpenPageRank authority (own provider metric) — skip when unavailable, never invent.
+    if (typeof scores.domainAuthority?.mine === 'number' && typeof scores.domainAuthority?.competitor === 'number') {
+        addDiff('OpenPageRank authority', 'HIGH',
+            scores.domainAuthority.mine,
+            scores.domainAuthority.competitor,
+            `{winner} has OpenPageRank {winScore} vs {loser}'s {loseScore} (OpenPageRank scale, where collected). Higher suggests stronger link-derived authority.`,
+            'authority points'
         );
     }
 
@@ -856,23 +877,24 @@ function generateSuggestions(scores, reasons, myPage, competitorPage, keyword = 
         }));
     }
 
-    // Domain Authority (long-term)
-    if (scores.domainAuthority?.difference > 20) {
+    // OpenPageRank authority gap (long-term) — only when both sides were collected.
+    // Native 0–10 scale: a 2-point gap is significant on this logarithmic scale.
+    if (typeof scores.domainAuthority?.difference === 'number' && scores.domainAuthority.difference > 2) {
         suggestions.push(createSuggestion({
             priority: 'LOW',
             category: 'Authority',
-            action: 'Build domain authority (long-term strategy)',
+            action: 'Build authority (long-term strategy)',
             details: [
-                'Get backlinks from high-DA sites',
+                'Earn references from reputable sites in this topic',
                 'Create linkable assets (infographics, tools)',
                 'Guest post on relevant sites',
                 'Build brand mentions',
             ],
-            why: `The competitor leads by ${scores.domainAuthority.difference} authority points, so content improvements should be paired with authority building.`,
+            why: `The competitor leads by ${scores.domainAuthority.difference} OpenPageRank points where collected, so content improvements should be paired with authority building. Backlink counts are unavailable in this workspace.`,
             nextStep: 'Create one linkable asset or outreach target list around this topic.',
             effort: 'High',
             timeline: '2-3 months',
-            metric: `${scores.domainAuthority.mine} -> ${scores.domainAuthority.competitor} DA`,
+            metric: `${scores.domainAuthority.mine} -> ${scores.domainAuthority.competitor} OpenPageRank (where collected)`,
             estimatedImpact: 'Long-term improvement in all rankings',
         }));
     }
@@ -915,9 +937,10 @@ function generateSuggestions(scores, reasons, myPage, competitorPage, keyword = 
 function calculateOverallScore(scores) {
     let total = 50; // Base score
 
-    // DA contribution
-    if (scores.domainAuthority) {
-        total += (scores.domainAuthority.mine - 50) * 0.5;
+    // OpenPageRank contribution — only when actually collected.
+    // Native 0–10 scale; ×5 maps to the ±25 point band used for weighting.
+    if (typeof scores.domainAuthority?.mine === 'number') {
+        total += (scores.domainAuthority.mine - 5) * 5;
     }
 
     // Content contribution
@@ -1021,15 +1044,19 @@ async function generateReport(keyword, myDomain, competitorDomains, serpResults)
             }
         }
 
-        // Generate summary
+        // Generate summary (OpenPageRank averaged only over collected values)
+        const collectedAuthorities = report.competitorAnalysis
+            .map((c) => c.domainAuthority)
+            .filter((v) => typeof v === 'number');
         report.summary = {
             totalCompetitors: report.competitorAnalysis.length,
-            averageDA: Math.round(
-                report.competitorAnalysis.reduce((sum, c) => sum + c.domainAuthority, 0) / 
-                report.competitorAnalysis.length
-            ),
+            averageOpenPageRank: collectedAuthorities.length
+                ? Math.round((collectedAuthorities.reduce((sum, v) => sum + v, 0) / collectedAuthorities.length) * 10) / 10
+                : null,
+            authorityScale: 'opr_0_10',
+            authorityCoverage: `${collectedAuthorities.length} of ${report.competitorAnalysis.length} competitors with collected OpenPageRank`,
             averageWordCount: Math.round(
-                report.competitorAnalysis.reduce((sum, c) => sum + c.content.wordCount, 0) / 
+                report.competitorAnalysis.reduce((sum, c) => sum + c.content.wordCount, 0) /
                 report.competitorAnalysis.length
             ),
             myRanking: report.myPosition ? `#${report.myPosition}` : 'Not ranking',
@@ -1039,7 +1066,8 @@ async function generateReport(keyword, myDomain, competitorDomains, serpResults)
         return report;
     } catch (err) {
         log.error({ err: err.message }, 'report generation failed');
-        return { ...report, error: err.message };
+        // Recoverable error with partial evidence preserved — callers must not treat this as success.
+        return { ...report, error: err.message, status: 'failed' };
     }
 }
 
@@ -1058,8 +1086,9 @@ async function analyzeWhyCompetitorRanks(competitorDomain, keyword, location = '
 
         const reasons = [];
 
-        if (domainAuthority >= 50) {
-            reasons.push({ factor: 'High Domain Authority', value: domainAuthority, impact: 'HIGH' });
+        // Native 0–10 scale: 5+ marks genuinely strong link authority.
+        if (typeof domainAuthority === 'number' && domainAuthority >= 5) {
+            reasons.push({ factor: 'High OpenPageRank authority', value: domainAuthority, impact: 'HIGH', provider: 'openpagerank', scale: 'opr_0_10' });
         }
         if (pageAnalysis?.wordCount >= 1500) {
             reasons.push({ factor: 'Long-form Content', value: `${pageAnalysis.wordCount} words`, impact: 'HIGH' });
@@ -1079,6 +1108,8 @@ async function analyzeWhyCompetitorRanks(competitorDomain, keyword, location = '
             keyword,
             serpPosition: serpEntry?.position || null,
             domainAuthority,
+            authorityProvider: 'openpagerank',
+            authorityStatus: domainAuthority === null ? 'unavailable' : 'collected',
             pageAnalysis: pageAnalysis ? {
                 wordCount: pageAnalysis.wordCount,
                 keywordDensity: pageAnalysis.keywordAnalysis?.density,
@@ -1090,7 +1121,7 @@ async function analyzeWhyCompetitorRanks(competitorDomain, keyword, location = '
         };
     } catch (err) {
         log.error({ err: err.message }, 'analyzeWhyCompetitorRanks failed');
-        return { competitorDomain, keyword, error: err.message, reasons: [] };
+        return { competitorDomain, keyword, error: err.message, status: 'failed', reasons: [] };
     }
 }
 
@@ -1109,8 +1140,8 @@ async function analyzeMultipleCompetitors(domains, keyword, location = 'India') 
 
     const results = [];
     let totalWordCount = 0;
-    let totalDA = 0;
-    let bestDA = 0;
+    // OpenPageRank native 0–10 decimals; unavailable (null) excluded, never zero-filled.
+    const collectedAuthorities = [];
     let bestWordCount = 0;
     let bestPosition = null;
 
@@ -1123,9 +1154,8 @@ async function analyzeMultipleCompetitors(domains, keyword, location = 'India') 
             results.push(analysis);
 
             totalWordCount += analysis.pageAnalysis.wordCount || 0;
-            totalDA += analysis.domainAuthority || 0;
-            
-            if (analysis.domainAuthority > bestDA) bestDA = analysis.domainAuthority;
+            if (typeof analysis.domainAuthority === 'number') collectedAuthorities.push(analysis.domainAuthority);
+
             if (analysis.pageAnalysis.wordCount > bestWordCount) bestWordCount = analysis.pageAnalysis.wordCount;
             if (analysis.serpPosition && (!bestPosition || analysis.serpPosition < bestPosition)) {
                 bestPosition = analysis.serpPosition;
@@ -1137,16 +1167,22 @@ async function analyzeMultipleCompetitors(domains, keyword, location = 'India') 
             results.push({
                 domain,
                 error: err.message,
+                status: 'failed',
                 domainAuthority: null,
+                authorityScale: 'opr_0_10',
+                authorityStatus: 'unavailable',
                 pageAnalysis: null,
                 seoScore: 0,
             });
         }
     }
 
-    // Calculate benchmarks
+    // Calculate benchmarks (authority averaged over collected values only)
     const avgWordCount = Math.round(totalWordCount / results.length);
-    const avgDA = Math.round(totalDA / results.length);
+    const averageOpenPageRank = collectedAuthorities.length
+        ? Math.round((collectedAuthorities.reduce((s, v) => s + v, 0) / collectedAuthorities.length) * 10) / 10
+        : null;
+    const bestOpenPageRank = collectedAuthorities.length ? Math.max(...collectedAuthorities) : null;
 
     // Build comparison table
     const comparisonTable = buildComparisonTable(results);
@@ -1160,8 +1196,10 @@ async function analyzeMultipleCompetitors(domains, keyword, location = 'India') 
         domains: results,
         benchmarks: {
             averageWordCount: avgWordCount,
-            averageDA: avgDA,
-            bestDA,
+            averageOpenPageRank,
+            authorityScale: 'opr_0_10',
+            authorityCoverage: `${collectedAuthorities.length} of ${results.length} domains with collected OpenPageRank`,
+            bestOpenPageRank: bestOpenPageRank,
             bestWordCount,
         },
         comparisonTable,
@@ -1179,8 +1217,8 @@ async function analyzeMultipleCompetitors(domains, keyword, location = 'India') 
 // ─── Analyze Single Domain ───
 async function analyzeSingleDomain(domain, keyword, serpResults = null) {
     const serpEntry = serpResults?.find(r => r.domain.includes(domain));
-    
-    // Get domain authority
+
+    // OpenPageRank decimal on its native 0–10 scale; null when unavailable.
     const domainAuthority = await keywordService.getDomainAuthority(domain);
 
     // Analyze page if we have a URL
@@ -1200,6 +1238,9 @@ async function analyzeSingleDomain(domain, keyword, serpResults = null) {
         url: pageUrl,
         serpPosition: serpEntry?.position || null,
         domainAuthority,
+        authorityScale: 'opr_0_10',
+        authorityProvider: 'openpagerank',
+        authorityStatus: domainAuthority === null ? 'unavailable' : 'collected',
         pageAnalysis: pageAnalysis ? {
             wordCount: pageAnalysis.wordCount,
             keywordDensity: pageAnalysis.keywordAnalysis.density,
@@ -1226,8 +1267,8 @@ async function analyzeSingleDomain(domain, keyword, serpResults = null) {
 function calculateDomainSEOScore(pageAnalysis, da) {
     let score = 0;
 
-    // DA contributes up to 30 points
-    score += Math.min(30, da);
+    // OpenPageRank (native 0–10) contributes up to 30 points; unavailable adds nothing.
+    if (typeof da === 'number') score += Math.min(30, da * 3);
 
     if (pageAnalysis) {
         const seo = pageAnalysis.seoElements;
@@ -1261,11 +1302,12 @@ function calculateDomainSEOScore(pageAnalysis, da) {
 // ─── Build Comparison Table ───
 function buildComparisonTable(results) {
     return {
-        domainAuthority: results.map(r => ({
+        openPageRank: results.map(r => ({
             domain: r.domain,
             value: r.domainAuthority,
+            scale: 'opr_0_10',
             rank: null,
-        })).sort((a, b) => (b.value || 0) - (a.value || 0)).map((r, i) => {
+        })).sort((a, b) => ((b.value ?? -1)) - ((a.value ?? -1))).map((r, i) => {
             r.rank = i + 1;
             return r;
         }),
@@ -1422,17 +1464,28 @@ async function performGapAnalysis(myDomain, competitorDomains, keyword) {
     // Calculate gaps
     const gaps = [];
 
-    // DA gap
-    const compAvgDA = competitorAnalyses.reduce((sum, c) => sum + (c.domainAuthority || 0), 0) / competitorAnalyses.length;
-    const daGap = Math.round(compAvgDA - (myAnalysis.domainAuthority || 0));
-    if (daGap > 0) {
+    // OpenPageRank gap (native 0–10 scale, collected values only — never
+    // zero-filled, never mixed with legacy 0–100 transforms).
+    const collectedCompAuthority = competitorAnalyses
+        .map((c) => c.domainAuthority)
+        .filter((v) => typeof v === 'number');
+    const myAuthority = typeof myAnalysis.domainAuthority === 'number' ? myAnalysis.domainAuthority : null;
+    const compAvgAuthority = collectedCompAuthority.length
+        ? collectedCompAuthority.reduce((sum, v) => sum + v, 0) / collectedCompAuthority.length
+        : null;
+    const authorityGap = (compAvgAuthority !== null && myAuthority !== null)
+        ? Math.round((compAvgAuthority - myAuthority) * 10) / 10
+        : null;
+    if (authorityGap !== null && authorityGap > 0) {
         gaps.push({
-            category: 'Domain Authority',
-            myValue: myAnalysis.domainAuthority,
-            competitorAvg: Math.round(compAvgDA),
-            gap: daGap,
-            priority: daGap > 15 ? 'HIGH' : 'MEDIUM',
-            recommendation: `Build backlinks to close the DA gap of ${daGap} points`,
+            category: 'OpenPageRank authority',
+            scale: 'opr_0_10',
+            coverage: `${collectedCompAuthority.length} of ${competitorAnalyses.length} competitors with collected OpenPageRank`,
+            myValue: myAuthority,
+            competitorAvg: Math.round(compAvgAuthority * 10) / 10,
+            gap: authorityGap,
+            priority: authorityGap > 1.5 ? 'HIGH' : 'MEDIUM',
+            recommendation: `Build reputable references to close the OpenPageRank gap of ${authorityGap} points (0–10 scale). Backlink counts are unavailable in this workspace.`,
         });
     }
 
@@ -1523,15 +1576,16 @@ async function performGapAnalysis(myDomain, competitorDomains, keyword) {
 
     // Find best performer in each category
     if (competitorAnalyses.length > 0) {
-        const bestDA = competitorAnalyses.reduce((best, c) => 
-            (c.domainAuthority || 0) > (best.domainAuthority || 0) ? c : best
+        const bestAuthority = competitorAnalyses.reduce((best, c) =>
+            ((c.domainAuthority ?? -1) > (best.domainAuthority ?? -1) ? c : best)
         );
-        if ((bestDA.domainAuthority || 0) > (myAnalysis.domainAuthority || 0) + 10) {
+        if (typeof bestAuthority.domainAuthority === 'number' && typeof myAuthority === 'number'
+            && bestAuthority.domainAuthority > myAuthority + 1) {
             opportunities.push({
-                type: 'High DA Competitor',
-                domain: bestDA.domain,
-                da: bestDA.domainAuthority,
-                insight: 'Study their backlink profile and outreach strategy',
+                type: 'High-authority competitor (OpenPageRank 0–10)',
+                domain: bestAuthority.domain,
+                openPageRank: bestAuthority.domainAuthority,
+                insight: 'Study their content and reference sources; backlink-level data is unavailable in this workspace',
             });
         }
 

@@ -1,4 +1,5 @@
 const config = require('../config');
+const { workflow, accounting, availableTime } = require('./aiWorkflow');
 const { createLogger } = require('./logger');
 
 const log = createLogger('ai-helper');
@@ -49,13 +50,16 @@ function extractJson(content) {
  * @param {string} [params.systemPrompt] - Optional system prompt.
  * @param {boolean} [params.expectJson=true] - Whether the response is expected to be JSON.
  * @param {number} [params.timeoutMs=30000] - Timeout per attempt in milliseconds.
- * @param {number} [params.maxRetries=3] - Maximum retry attempts per provider.
+ * @param {number} [params.maxRetries=3] - Legacy attempt limit per provider outside editorial workflows.
  * @param {string[]} [params.providerOrder] - Optional provider order, e.g. ['OpenRouter'].
  * @param {boolean} [params.allowFallback=true] - Whether to try additional providers after the first configured provider.
  * @param {number} [params.maxTokens] - Optional response token limit.
  * @param {'low'|'medium'|'high'} [params.reasoningEffort] - Optional reasoning budget for providers that support it.
+ * @param {Function} [params.validateOutput] - Validates parsed JSON before accepting a provider response.
+ * @param {string} [params.stage] - Workflow stage recorded with usage metadata.
  */
-async function resilientLlmRequest({ prompt, systemPrompt, expectJson = true, timeoutMs = 30000, maxRetries = 3, providerOrder, allowFallback = true, maxTokens, reasoningEffort }) {
+async function resilientLlmRequest({ prompt, systemPrompt, expectJson = true, timeoutMs = 30000, maxRetries = 3, providerOrder, allowFallback = true, maxTokens, reasoningEffort, validateOutput, stage = 'generation' }) {
+    const scope = workflow.getStore();
     const providers = [];
 
     // Add OpenRouter as provider 1 if configured
@@ -63,7 +67,6 @@ async function resilientLlmRequest({ prompt, systemPrompt, expectJson = true, ti
         providers.push({
             name: 'OpenRouter',
             url: config.apis.openRouter.url,
-            key: config.apis.openRouter.key,
             model: config.apis.openRouter.model,
             headers: {
                 'Authorization': `Bearer ${config.apis.openRouter.key}`,
@@ -79,7 +82,7 @@ async function resilientLlmRequest({ prompt, systemPrompt, expectJson = true, ti
         providers.push({
             name: 'Groq',
             url: config.apis.groq.url,
-            key: config.apis.groq.key,
+            rates: config.apis.groq.rates,
             model: config.apis.groq.model,
             headers: {
                 'Authorization': `Bearer ${config.apis.groq.key}`,
@@ -105,107 +108,82 @@ async function resilientLlmRequest({ prompt, systemPrompt, expectJson = true, ti
         throw new Error('No AI providers configured. Please set OPENROUTER_API_KEY or GROQ_API_KEY in your .env file.');
     }
 
-    let lastError = null;
+    let lastError = 'unavailable';
+    const messages = systemPrompt ? [{ role: 'system', content: systemPrompt }] : [];
+    messages.push({ role: 'user', content: prompt });
 
     for (const provider of activeProviders) {
-        let attempt = 0;
-        let useJsonFormat = expectJson;
+        const payload = { model: provider.model, messages };
+        if (expectJson) payload.response_format = { type: 'json_object' };
+        if (maxTokens > 0 || scope) payload.max_tokens = scope ? Math.min(maxTokens || 4096, 4096) : maxTokens;
+        const configuredReasoning = reasoningEffort || config.apis.openRouter?.reasoningEffort;
+        if (provider.name === 'OpenRouter' && ['low', 'medium', 'high'].includes(configuredReasoning)) {
+            payload.reasoning = { effort: configuredReasoning };
+        }
 
-        log.debug({ provider: provider.name, model: provider.model }, 'Attempting request with provider');
-
-        while (attempt < maxRetries) {
-            attempt++;
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
+        const attempts = scope ? 1 : maxRetries;
+        let compatibilityRetry = true;
+        for (let index = 0; index < attempts; index++) {
+            const remaining = availableTime(scope);
+            if (remaining <= 0) throw new Error('AI request budget exhausted');
+            const started = Date.now();
+            const entry = { stage, provider: provider.name, model: provider.model, outcome: 'network_error' };
+            scope?.attempts.push(entry);
+            let retryDelay = 500 * 2 ** index;
             try {
-                const messages = [];
-                if (systemPrompt) {
-                    messages.push({ role: 'system', content: systemPrompt });
-                }
-                messages.push({ role: 'user', content: prompt });
-
-                const payload = {
-                    model: provider.model,
-                    messages
-                };
-
-                const configuredReasoning = reasoningEffort || config.apis.openRouter?.reasoningEffort;
-                if (provider.name === 'OpenRouter' && ['low', 'medium', 'high'].includes(configuredReasoning)) {
-                    payload.reasoning = { effort: configuredReasoning };
-                }
-
-                if (Number.isFinite(maxTokens) && maxTokens > 0) {
-                    payload.max_tokens = maxTokens;
-                }
-
-                // Apply JSON mode format if requested and supported
-                if (useJsonFormat) {
-                    payload.response_format = { type: 'json_object' };
-                }
-
                 const response = await fetch(provider.url, {
                     method: 'POST',
                     headers: provider.headers,
                     body: JSON.stringify(payload),
-                    signal: controller.signal
+                    signal: globalThis.AbortSignal.timeout(Math.min(timeoutMs, remaining)),
                 });
-
-                clearTimeout(timeoutId);
-
+                entry.httpStatus = response.status;
                 if (response.ok) {
+                    entry.outcome = 'invalid_output';
                     const data = await response.json();
-                    const content = data?.choices?.[0]?.message?.content;
-                    if (!content) {
-                        throw new Error('Empty response content received from model');
+                    entry.model = typeof data.model === 'string' ? data.model : provider.model;
+                    Object.assign(entry, accounting(data.usage, entry.model === provider.model ? provider.rates : null));
+                    const choice = data.choices?.[0];
+                    const content = choice?.message?.content;
+                    if (typeof content === 'string' && content.trim() &&
+                        !['length', 'content_filter'].includes(choice.finish_reason) &&
+                        (!validateOutput || validateOutput(extractJson(content)))) {
+                        entry.outcome = 'accepted';
+                        return content;
                     }
-                    return content; // Successfully received content!
+                    break;
                 }
 
-                // Handle 400 bad request due to response_format not supported by the model
-                if (response.status === 400 && useJsonFormat) {
-                    const errorText = await response.text();
-                    log.warn({ provider: provider.name, error: errorText }, 'JSON format parameter not supported. Disabling JSON mode parameter and retrying.');
-                    useJsonFormat = false;
-                    attempt--; // Don't count this payload adjustment as a transient error attempt
-                    continue;
-                }
-
-                if (response.status === 400 && payload.reasoning) {
-                    const errorText = await response.text();
-                    log.warn({ provider: provider.name, error: errorText }, 'Reasoning control is not supported by this model; retrying without it.');
+                await response.body?.cancel();
+                entry.outcome = response.status === 429 ? 'rate_limited' : 'http_error';
+                if (response.status === 400 && compatibilityRetry && (payload.response_format || payload.reasoning)) {
+                    compatibilityRetry = false;
+                    delete payload.response_format;
                     delete payload.reasoning;
-                    attempt--;
+                    index--;
                     continue;
                 }
-
-                const errorText = await response.text();
-                log.warn({ provider: provider.name, attempt, status: response.status, error: errorText }, 'Provider attempt failed');
-
-                // If it's a client error (e.g. 401 Unauthorized, 404 Model Not Found) except 429 Rate Limit, don't retry this provider
-                if (response.status !== 429 && response.status < 500) {
-                    throw new Error(`Provider ${provider.name} failed with status ${response.status}: ${errorText}`);
+                if (response.status !== 429 && response.status < 500) break;
+                const retryAfter = response.headers?.get('retry-after');
+                if (retryAfter) {
+                    const seconds = Number(retryAfter);
+                    const requestedDelay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
+                    if (requestedDelay > 5000) break;
+                    if (requestedDelay > 0) retryDelay = requestedDelay;
                 }
-
-                lastError = new Error(`Status ${response.status}: ${errorText}`);
             } catch (error) {
-                clearTimeout(timeoutId);
-                const isAbort = error.name === 'AbortError';
-                log.warn({ provider: provider.name, attempt, error: isAbort ? 'Timeout' : error.message }, 'Attempt error');
-                
-                lastError = error;
-                if (attempt >= maxRetries) {
-                    break; // Move to next provider
-                }
+                if (error.name === 'TimeoutError' || error.name === 'AbortError') entry.outcome = 'timeout';
+                if (entry.outcome === 'invalid_output') break;
+            } finally {
+                entry.durationMs = Date.now() - started;
+                lastError = entry.outcome;
+                if (entry.outcome !== 'accepted') log.warn({ provider: entry.provider, outcome: entry.outcome, status: entry.httpStatus }, 'AI request attempt failed');
             }
-
-            // Exponential backoff: 1s, 2s, 4s...
-            const backoffMs = Math.pow(2, attempt) * 500 + Math.random() * 200;
-            await delay(backoffMs);
+            if (index + 1 < attempts) await delay(retryDelay);
         }
     }
 
-    throw new Error(`All AI providers failed. Last error: ${lastError ? lastError.message : 'Unknown'}`);
+    throw new Error(`All AI providers failed (${lastError})`);
 }
 
 module.exports = {

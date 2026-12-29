@@ -8,6 +8,7 @@ module.exports = {
         user: process.env.DB_USER || 'keyword_user',
         password: process.env.DB_PASSWORD,
         max: 20,
+        connectionTimeoutMillis: 2000,
         idleTimeoutMillis: 30000,
     },
 
@@ -56,7 +57,11 @@ module.exports = {
         groq: {
             key: process.env.GROQ_API_KEY,
             url: 'https://api.groq.com/openai/v1/chat/completions',
-            model: 'llama-3.3-70b-versatile',
+            model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+            rates: {
+                input: process.env.GROQ_INPUT_USD_PER_MILLION?.trim() && Number(process.env.GROQ_INPUT_USD_PER_MILLION),
+                output: process.env.GROQ_OUTPUT_USD_PER_MILLION?.trim() && Number(process.env.GROQ_OUTPUT_USD_PER_MILLION),
+            },
         },
         // Optional third-party AI-detection cross-check for the content humanizer.
         // Point this at any provider/proxy that accepts { text } and returns

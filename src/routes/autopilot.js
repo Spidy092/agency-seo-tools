@@ -7,7 +7,7 @@
  */
 
 const { runAutopilot } = require('../services/autopilotService');
-const { requireAgencyContext } = require('../utils/authHelper');
+const { requireAgencyContext, assertProjectAccess } = require('../utils/authHelper');
 const { createLogger } = require('../utils/logger');
 
 const log = createLogger('routes:autopilot');
@@ -43,7 +43,14 @@ async function autopilotRoutes(fastify, options) {
                 clientId = null,
                 autoCreateTasks = false,
                 maxTasks = 5,
-            } = request.body;
+            } = request.body || {};
+
+            if (projectId) {
+                const project = await assertProjectAccess(db, projectId, ctx.agencyId);
+                if (!project) {
+                    return reply.code(404).send({ error: 'Project not found' });
+                }
+            }
 
             try {
                 log.info({ keyword, myDomain, projectId, autoCreateTasks }, 'autopilot run started');
@@ -101,10 +108,10 @@ async function autopilotRoutes(fastify, options) {
             const res = await db.query(
                 `SELECT id, keyword, my_domain, location, ai_verdict, ai_score, tasks_created, created_at
                  FROM autopilot_runs
-                 WHERE user_id = $1
+                 WHERE agency_id = $1 OR (agency_id IS NULL AND user_id = $2)
                  ORDER BY created_at DESC
-                 LIMIT $2`,
-                [ctx.userId, limit]
+                 LIMIT $3`,
+                [ctx.agencyId, ctx.userId, limit]
             );
             return { success: true, history: res.rows };
         } catch (err) {
@@ -119,8 +126,9 @@ async function autopilotRoutes(fastify, options) {
 
         try {
             const res = await db.query(
-                `SELECT * FROM autopilot_runs WHERE id = $1 AND user_id = $2`,
-                [request.params.id, ctx.userId]
+                `SELECT * FROM autopilot_runs 
+                 WHERE id = $1 AND (agency_id = $2 OR (agency_id IS NULL AND user_id = $3))`,
+                [request.params.id, ctx.agencyId, ctx.userId]
             );
             if (!res.rows.length) {
                 return reply.code(404).send({ error: 'Autopilot run not found' });

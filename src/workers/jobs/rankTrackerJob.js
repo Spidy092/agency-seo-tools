@@ -5,7 +5,7 @@
  *
  * This file is auto-discovered by src/workers/registry.js.
  */
-const { startRankTracker } = require('../rankTracker');
+const { startRankTracker, stopRankTracker } = require('../rankTracker');
 
 module.exports = {
     name: 'rank-tracker',
@@ -15,5 +15,8 @@ module.exports = {
     runOnce: true,
     run: async (db) => {
         startRankTracker(db);
+    },
+    stop: () => {
+        stopRankTracker();
     },
 };

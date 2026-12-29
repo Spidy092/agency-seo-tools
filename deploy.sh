@@ -9,14 +9,14 @@
 #   DOMAIN=keyword.example.com bash deploy.sh
 #
 # Optional overrides:
-#   REPO_URL=https://github.com/Spidy092/seo-social.git BRANCH=main APP_PORT=3000 bash deploy.sh
+#   REPO_URL=https://github.com/Spidy092/seo-social.git BRANCH=main APP_PORT=4000 bash deploy.sh
 # ============================================================
 set -Eeuo pipefail
 
 REPO_URL="${REPO_URL:-https://github.com/Spidy092/seo-social.git}"
 BRANCH="${BRANCH:-main}"
 DEPLOY_DIR="${DEPLOY_DIR:-$HOME/keyword-analyzer}"
-APP_PORT="${APP_PORT:-3000}"
+APP_PORT="${APP_PORT:-4000}"
 NODE_MAJOR="${NODE_MAJOR:-20}"
 APP_NAME="${APP_NAME:-keyword-analyzer}"
 DOMAIN="${DOMAIN:-_}"

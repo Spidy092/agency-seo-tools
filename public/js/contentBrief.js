@@ -13,7 +13,7 @@ async function loadContentBriefProjects() {
     const select = document.getElementById("briefProjectSelect");
     if (!select) return;
 
-    const current = select.value;
+    const current = window.workspaceContext?.get().projectId || select.value;
     try {
         const res = await fetch("/api/projects");
         const data = await res.json();
@@ -31,14 +31,25 @@ async function loadContentBriefProjects() {
 
 function hydrateBriefFromProject() {
     const select = document.getElementById("briefProjectSelect");
+    const changed = document.getElementById('geoHistory').dataset.project !== select.value;
+    loadGeoHistory();
     const selected = select?.options[select.selectedIndex];
-    if (!selected || !select.value) return;
+    if (!selected) return;
+    if (changed && !select.value) {
+        document.getElementById('briefDomain').value = '';
+        document.getElementById('briefLocation').value = 'India';
+    }
+    if (!select.value) return;
 
     const domainInput = document.getElementById("briefDomain");
     const locationInput = document.getElementById("briefLocation");
     const website = selected.dataset.url || "";
     const location = selected.dataset.location || "";
 
+    if (changed) {
+        domainInput.value = website;
+        locationInput.value = location || 'India';
+    }
     if (website && domainInput && !domainInput.value.trim()) domainInput.value = website;
     if (location && locationInput && (!locationInput.value.trim() || locationInput.value.trim() === "India")) {
         locationInput.value = location;
@@ -48,6 +59,24 @@ function hydrateBriefFromProject() {
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('generateBriefBtn')?.addEventListener('click', generateContentBrief);
     document.getElementById('sendBriefToHumanizerBtn')?.addEventListener('click', sendBriefToHumanizer);
+    document.getElementById('briefReviewTask')?.addEventListener('click', async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+            const result = await api('/api/content/briefs/' + button.dataset.briefId + '/tasks', { method: 'POST', body: '{}' });
+            if (!result.task) throw new Error(result.error || 'Could not link review task');
+            if (button.dataset.briefId) button.textContent = 'Review task linked';
+        } catch (error) {
+            button.disabled = false;
+            showError(error.message);
+        }
+    });
+    window.addEventListener('workspace-context-selected', event => {
+        const select = document.getElementById('briefProjectSelect');
+        if (!select?.querySelector(`option[value="${CSS.escape(event.detail.projectId)}"]`)) return;
+        select.value = event.detail.projectId;
+        hydrateBriefFromProject();
+    });
     initContentBriefPage();
 });
 
@@ -59,6 +88,7 @@ async function generateContentBrief() {
     const brandVoice = document.getElementById('briefBrandVoice')?.value.trim() || '';
     const numResults = Number(document.getElementById('briefNumResults')?.value || 10);
     const projectId = document.getElementById('briefProjectSelect')?.value || null;
+    const offline = document.getElementById('briefOffline')?.checked === true;
     const useAi = document.getElementById('briefUseAi')?.checked !== false;
 
     if (!keyword) {
@@ -69,7 +99,7 @@ async function generateContentBrief() {
     try {
         const data = await api('/api/content/brief', {
             method: 'POST',
-            body: JSON.stringify({ keyword, location, myDomain, audience, brandVoice, projectId, numResults, useAi }),
+            body: JSON.stringify({ keyword, location, myDomain, audience, brandVoice, projectId, numResults, useAi, offline }),
         });
 
         if (!data.success) {
@@ -77,9 +107,9 @@ async function generateContentBrief() {
             return;
         }
 
-        contentBriefState = data.brief;
-        latestContentBrief = data.brief;
-        renderContentBrief(data.brief);
+        if ((document.getElementById('briefProjectSelect').value || null) !== projectId) return;
+        openBrief(data, projectId);
+        loadGeoHistory();
         showSuccess('Content brief generated.');
     } catch (err) {
         console.error('Content brief generation failed:', err);
@@ -93,7 +123,13 @@ function renderContentBrief(brief) {
 
     document.getElementById('briefIntent').textContent = capitalize(brief.searchIntent?.primary || '-');
     document.getElementById('briefPageType').textContent = (brief.searchIntent?.pageType || '-').replaceAll('-', ' ');
-    document.getElementById('briefWordCount').textContent = `${brief.targetWordCount?.ideal || 0}`;
+    window.renderAiUsage('briefAiUsage', brief.aiUsage);
+    const evidence = brief.evidence;
+    document.getElementById('briefWordCount').textContent = evidence?.measuredPages
+        ? `${evidence.averageWordCount} (${evidence.measuredPages} ${evidence.measuredPages === 1 ? 'page' : 'pages'})` : 'Unavailable';
+    document.getElementById('briefEvidence').textContent = evidence?.status === 'observed'
+        ? `Observed search results · ${evidence.provider} · ${evidence.location || 'location unavailable'} · ${evidence.language || 'language unavailable'} · ${evidence.collectedAt || 'date unavailable'}`
+        : evidence?.status === 'offline' ? 'Offline draft · no external research collected' : 'Search evidence unavailable';
     document.getElementById('briefAiStatus').textContent = brief.aiEnhanced ? 'Yes' : 'No';
 
     document.getElementById('briefSummary').innerHTML = `
@@ -111,7 +147,7 @@ function renderContentBrief(brief) {
         </div>
         <div class="recommendation-item">
             <i class="fas fa-file-word"></i>
-            <span><strong>Word count:</strong> ${brief.targetWordCount?.min || 0}-${brief.targetWordCount?.max || 0} words. ${escapeHtml(brief.targetWordCount?.basis || '')}</span>
+            <span><strong>Word count:</strong> ${escapeHtml(brief.targetWordCount?.basis || '')}</span>
         </div>
         ${brief.aiWarning ? `<p class="text-muted" style="margin-top:12px;">${escapeHtml(brief.aiWarning)}</p>` : ''}
     `;
@@ -155,7 +191,7 @@ function renderContentBrief(brief) {
                 <strong>#${escapeHtml(item.position || '')} ${escapeHtml(item.domain || '')}</strong>
                 <p style="margin:6px 0;">${escapeHtml(item.title || '')}</p>
                 <p class="text-muted" style="margin:0 0 6px;">${escapeHtml(item.description || '')}</p>
-                <a href="${escapeHtml(item.url || '#')}" target="_blank" rel="noopener">${escapeHtml(item.url || '')}</a>
+                <a href="${escapeHtml(/^https?:\/\//i.test(item.url || '') ? item.url : '#')}" target="_blank" rel="noopener">${escapeHtml(item.url || '')}</a>
             </div>
         `).join('')
         : '<p class="text-muted">No competitor examples available.</p>';
@@ -176,21 +212,8 @@ function sendBriefToHumanizer() {
     }
 
     const settings = brief.humanizerSettings || {};
-    const draftPrompt = [
-        `Write a complete SEO draft for: ${brief.keyword}`,
-        `Suggested title: ${brief.suggestedTitle}`,
-        `Meta description: ${brief.metaDescription}`,
-        '',
-        'Outline:',
-        ...(brief.outline?.h2 || []).map(section => `- ${section.heading}`),
-        '',
-        `Target word count: ${brief.targetWordCount?.ideal || ''}`,
-        `Topics to include: ${(brief.entitiesAndTopics || []).slice(0, 12).join(', ')}`,
-        `FAQs: ${(brief.faqs || []).slice(0, 6).join(' | ')}`,
-    ].join('\n');
-
     navigateTo('humanizer');
-    document.getElementById('humanizerInput').value = draftPrompt;
+    window.editorialWorkspace?.attach(brief.savedBriefId, brief);
     document.getElementById('humanizerMode').value = 'seo-blog';
     document.getElementById('humanizerTone').value = settings.tone || 'natural';
     document.getElementById('humanizerAudience').value = settings.audience || '';
@@ -202,3 +225,95 @@ function sendBriefToHumanizer() {
     toggleHumanizerModeFields();
     showSuccess('Brief loaded into the humanizer.');
 }
+
+function openBrief(data, projectId) {
+    contentBriefState = { ...data.brief, savedBriefId: data.briefId };
+    latestContentBrief = data.brief;
+    renderContentBrief(data.brief);
+    const task = document.getElementById('briefReviewTask');
+    task.hidden = !projectId || !data.briefId;
+    task.dataset.briefId = data.briefId || '';
+    task.disabled = false;
+    task.textContent = 'Create review task';
+    const questions = data.brief.geoQuestions || [data.brief.keyword];
+    const plan = document.getElementById('geoPlan');
+    plan.replaceChildren(...questions.map(question => new Option(question, question)));
+    const form = document.getElementById('geoForm');
+    form.reset();
+    form.hidden = !projectId;
+    document.getElementById('geoHint').hidden = Boolean(projectId);
+    plan.onchange = () => { document.getElementById('geoPrompt').value = plan.value; };
+    plan.onchange();
+    renderGeoLog(data.geo || []);
+}
+
+function renderGeoLog(rows) {
+    const status = document.getElementById('geoStatus');
+    status.textContent = rows.length
+        ? rows.filter(row => row.cited).length + ' of ' + rows.length + ' manually sampled answers cited the client site · ' +
+            rows.filter(row => row.mentioned).length + ' mentioned the brand. This sample cannot estimate overall visibility.'
+        : 'No answers recorded yet.';
+    document.getElementById('geoLog').replaceChildren(...rows.slice().reverse().map(row => {
+        const item = document.createElement('li');
+        item.textContent = [new Date(row.recordedAt).toLocaleString(), row.engine, row.prompt,
+            row.mentioned ? 'Mentioned' : 'No mention', row.cited ? 'Cited ' + row.domain : 'No citation for ' + row.domain,
+            row.sources.join(', ') || 'No sources'].join(' · ');
+        return item;
+    }));
+}
+
+let geoRequest = 0;
+async function loadGeoHistory() {
+    const request = ++geoRequest;
+    const projectId = document.getElementById('briefProjectSelect').value;
+    const history = document.getElementById('geoHistory');
+    if (history.dataset.project !== projectId) {
+        document.getElementById('contentBriefResults').style.display = 'none';
+        history.dataset.project = projectId;
+    }
+    history.replaceChildren(new Option(projectId ? 'Loading…' : 'Choose a project above', ''));
+    if (!projectId) return;
+    try {
+        const data = await api('/api/content/briefs?limit=25&projectId=' + encodeURIComponent(projectId));
+        if (request !== geoRequest) return;
+        history.replaceChildren(new Option(data.briefs.length ? 'Choose a recent brief' : 'No project briefs yet', ''),
+            ...data.briefs.map(b => new Option(b.keyword + ' · ' + new Date(b.created_at).toLocaleString(), b.id)));
+        history.onchange = () => {
+            const row = data.briefs.find(b => b.id === history.value);
+            if (row) openBrief({ brief: row.brief, briefId: row.id, geo: row.geo }, projectId);
+        };
+    } catch {
+        if (request === geoRequest) history.replaceChildren(new Option('Could not load briefs', ''));
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('geoForm');
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = form.querySelector('button');
+        const current = contentBriefState;
+        if (button.disabled || !current?.savedBriefId) return;
+        button.disabled = true;
+        try {
+            const result = await api('/api/content/briefs/' + current.savedBriefId + '/geo', {
+                method: 'POST', body: JSON.stringify({
+                    prompt: document.getElementById('geoPrompt').value.trim(),
+                    engine: document.getElementById('geoEngine').value,
+                    mentioned: document.getElementById('geoMention').value === 'Yes',
+                    citations: document.getElementById('geoUrls').value.split('\n').map(line => line.trim()).filter(Boolean),
+                }),
+            });
+            if (!result.geo) throw new Error(result.error || 'Could not save observation');
+            if (current !== contentBriefState) return;
+            renderGeoLog(result.geo);
+            document.getElementById('geoUrls').value = '';
+            document.getElementById('geoMention').value = '';
+            loadGeoHistory();
+        } catch (error) {
+            if (current === contentBriefState) document.getElementById('geoStatus').textContent = error.message;
+        } finally {
+            button.disabled = false;
+        }
+    });
+});

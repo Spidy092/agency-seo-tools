@@ -6,7 +6,7 @@ module.exports = async function (fastify, options) {
     fastify.post('/social/captions/generate', async (request, reply) => {
         const ctx = await requireAgencyContext(request, reply, db);
         if (!ctx) return;
-        const { caption, platforms } = request.body;
+        const { caption, platforms } = request.body || {};
       
         if (!caption) {
             return reply.status(400).send({ error: 'Base caption is required.' });

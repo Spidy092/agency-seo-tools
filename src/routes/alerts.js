@@ -33,6 +33,36 @@ function scopedConditions(alias, params, ctx, filters = {}) {
 async function alertRoutes(fastify, options) {
     const { db } = options;
 
+    fastify.post('/api/alerts/:id/task', {
+        schema: { params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } },
+    }, async (request, reply) => {
+        const ctx = await requireAgencyContext(request, reply, db);
+        if (!ctx) return;
+        const { rows: [task] } = await db.query(
+            `INSERT INTO seo_tasks (user_id, agency_id, client_id, project_id, title, description, category, rank_alert_id)
+             SELECT $3, a.agency_id, c.id, p.id, LEFT('Investigate ranking alert: ' || k.keyword, 240),
+                    CONCAT_WS(E'\n', a.message,
+                        CASE WHEN a.metadata->'searchContext'->>'provider' IS NOT NULL
+                             THEN CONCAT_WS(' · ', a.metadata->'searchContext'->>'location',
+                                a.metadata->'searchContext'->>'provider',
+                                'Checked depth: ' || (a.metadata->'searchContext'->>'coveredDepth')) END),
+                    'general', a.id
+             FROM alerts a
+             JOIN seo_projects p ON p.id = a.project_id
+             JOIN seo_clients c ON c.id = p.client_id AND c.agency_id = a.agency_id
+             JOIN seo_project_keywords link ON link.project_id = p.id AND link.keyword_id = a.keyword_id
+             JOIN keywords k ON k.id = link.keyword_id
+             WHERE a.id = $1 AND a.agency_id = $2 AND a.client_id = c.id
+               AND ($4 <> 'agent' OR c.assigned_to IS NULL OR c.assigned_to = $3)
+             ON CONFLICT (rank_alert_id) WHERE rank_alert_id IS NOT NULL
+             DO UPDATE SET rank_alert_id = EXCLUDED.rank_alert_id
+             RETURNING id, project_id, title`,
+            [request.params.id, ctx.agencyId, ctx.userId, ctx.role]
+        );
+        if (!task) return reply.code(404).send({ error: 'Alert or tracked project keyword not found' });
+        return { success: true, task };
+    });
+
     // ─── Add Domain to Track ───
     fastify.post('/api/alerts/track', {
         schema: {
@@ -161,11 +191,13 @@ async function alertRoutes(fastify, options) {
             const total = parseInt(countResult.rows[0].total);
 
             let query = `
-                SELECT a.*, k.keyword, p.name AS project_name, c.name AS client_name
+                SELECT a.*, k.keyword, p.name AS project_name, c.name AS client_name,
+                       t.id AS task_id
                 FROM alerts a
                 LEFT JOIN keywords k ON a.keyword_id = k.id
                 LEFT JOIN seo_projects p ON p.id = a.project_id
                 LEFT JOIN seo_clients c ON c.id = a.client_id
+                LEFT JOIN seo_tasks t ON t.rank_alert_id = a.id AND t.agency_id = a.agency_id
                 ${whereClause}
             `;
 

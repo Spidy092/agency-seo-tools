@@ -168,36 +168,72 @@ async function syncGscPerformance(db, { clientId, userId, siteUrl, days = 30 }) 
     );
     const rows = resultSets.flat();
 
-    // Delete old data for this sync window before inserting
-    await db.query(
-        `DELETE FROM gsc_search_analytics
-         WHERE client_id = $1 AND site_url = $2 AND date_start = $3 AND date_end = $4`,
-        [clientId, normalizedSiteUrl, startDate, endDate]
-    );
+    const client = typeof db.getClient === 'function' ? await db.getClient() : db;
+    const isDedicatedClient = client !== db;
 
-    // Batch insert
-    for (const row of rows) {
-        await db.query(
-            `INSERT INTO gsc_search_analytics
-             (user_id, client_id, site_url, date_start, date_end, dimension_type,
-              query, page, device, country, normalized_url, clicks, impressions, ctr, position, raw)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb)`,
-            [
-                userId || null, clientId, normalizedSiteUrl,
-                row.dateStart, row.dateEnd, row.dimensionType,
-                row.query, row.page, row.device, row.country,
-                row.normalizedUrl,
-                row.clicks, row.impressions, row.ctr, row.position,
-                JSON.stringify(row),
-            ]
+    try {
+        if (isDedicatedClient) await client.query('BEGIN');
+
+        // Delete old data for this sync window before inserting
+        await client.query(
+            `DELETE FROM gsc_search_analytics
+             WHERE client_id = $1 AND site_url = $2 AND date_start = $3 AND date_end = $4`,
+            [clientId, normalizedSiteUrl, startDate, endDate]
         );
-    }
 
-    // Update gsc_site_url on client
-    await db.query(
-        `UPDATE seo_clients SET gsc_site_url = $1, updated_at = NOW() WHERE id = $2`,
-        [normalizedSiteUrl, clientId]
-    );
+        // Batch insert in chunks of up to 100 rows per query for efficiency and safety
+        const CHUNK_SIZE = 100;
+        for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+            const chunk = rows.slice(i, i + CHUNK_SIZE);
+            const valueClauses = [];
+            const params = [];
+
+            for (let j = 0; j < chunk.length; j++) {
+                const r = chunk[j];
+                const offset = j * 16;
+                valueClauses.push(
+                    `($${offset + 1},$${offset + 2},$${offset + 3},$${offset + 4},$${offset + 5},$${offset + 6},` +
+                    `$${offset + 7},$${offset + 8},$${offset + 9},$${offset + 10},$${offset + 11},$${offset + 12},` +
+                    `$${offset + 13},$${offset + 14},$${offset + 15},$${offset + 16}::jsonb)`
+                );
+                params.push(
+                    userId || null, clientId, normalizedSiteUrl,
+                    r.dateStart, r.dateEnd, r.dimensionType,
+                    r.query, r.page, r.device, r.country,
+                    r.normalizedUrl,
+                    r.clicks, r.impressions, r.ctr, r.position,
+                    JSON.stringify(r)
+                );
+            }
+
+            if (valueClauses.length > 0) {
+                await client.query(
+                    `INSERT INTO gsc_search_analytics
+                     (user_id, client_id, site_url, date_start, date_end, dimension_type,
+                      query, page, device, country, normalized_url, clicks, impressions, ctr, position, raw)
+                     VALUES ${valueClauses.join(', ')}`,
+                    params
+                );
+            }
+        }
+
+        // Update gsc_site_url on client
+        await client.query(
+            `UPDATE seo_clients SET gsc_site_url = $1, updated_at = NOW() WHERE id = $2`,
+            [normalizedSiteUrl, clientId]
+        );
+
+        if (isDedicatedClient) await client.query('COMMIT');
+    } catch (err) {
+        if (isDedicatedClient) {
+            try { await client.query('ROLLBACK'); } catch {}
+        }
+        throw err;
+    } finally {
+        if (isDedicatedClient && typeof client.release === 'function') {
+            client.release();
+        }
+    }
 
     const summary = buildSummary(rows);
     log.info({ clientId, rows: rows.length }, 'GSC sync complete');
@@ -211,8 +247,8 @@ async function getOverview(db, clientId) {
         `SELECT
             COALESCE(SUM(clicks), 0)                              AS total_clicks,
             COALESCE(SUM(impressions), 0)                         AS total_impressions,
-            ROUND(COALESCE(AVG(ctr), 0)::numeric * 100, 2)        AS avg_ctr_pct,
-            ROUND(COALESCE(AVG(position), 0)::numeric, 1)         AS avg_position
+            ROUND(COALESCE(SUM(clicks)::numeric / NULLIF(SUM(impressions), 0) * 100, 0), 2) AS avg_ctr_pct,
+            ROUND(COALESCE(SUM(position * impressions)::numeric / NULLIF(SUM(impressions), 0), 0), 1) AS avg_position
          FROM gsc_search_analytics
          WHERE client_id = $1 AND dimension_type = 'query'`,
         [clientId]
@@ -225,8 +261,8 @@ async function getTopQueries(db, clientId, limit = 20) {
         `SELECT query,
             SUM(clicks)                              AS clicks,
             SUM(impressions)                         AS impressions,
-            ROUND(AVG(ctr)::numeric * 100, 2)        AS ctr_pct,
-            ROUND(AVG(position)::numeric, 1)         AS avg_position
+            ROUND(COALESCE(SUM(clicks)::numeric / NULLIF(SUM(impressions), 0) * 100, 0), 2) AS ctr_pct,
+            ROUND(COALESCE(SUM(position * impressions)::numeric / NULLIF(SUM(impressions), 0), 0), 1) AS avg_position
          FROM gsc_search_analytics
          WHERE client_id = $1 AND dimension_type = 'query' AND query IS NOT NULL
          GROUP BY query
@@ -242,8 +278,8 @@ async function getTopPages(db, clientId, limit = 20) {
         `SELECT page,
             SUM(clicks)                              AS clicks,
             SUM(impressions)                         AS impressions,
-            ROUND(AVG(ctr)::numeric * 100, 2)        AS ctr_pct,
-            ROUND(AVG(position)::numeric, 1)         AS avg_position
+            ROUND(COALESCE(SUM(clicks)::numeric / NULLIF(SUM(impressions), 0) * 100, 0), 2) AS ctr_pct,
+            ROUND(COALESCE(SUM(position * impressions)::numeric / NULLIF(SUM(impressions), 0), 0), 1) AS avg_position
          FROM gsc_search_analytics
          WHERE client_id = $1 AND dimension_type = 'page' AND page IS NOT NULL
          GROUP BY page
@@ -259,30 +295,61 @@ async function getLowCtrPages(db, clientId, minImpressions = 100, maxCtrDecimal 
         `SELECT page,
             SUM(clicks)                              AS clicks,
             SUM(impressions)                         AS impressions,
-            ROUND(AVG(ctr)::numeric * 100, 2)        AS ctr_pct,
-            ROUND(AVG(position)::numeric, 1)         AS avg_position
+            ROUND(COALESCE(SUM(clicks)::numeric / NULLIF(SUM(impressions), 0) * 100, 0), 2) AS ctr_pct,
+            ROUND(COALESCE(SUM(position * impressions)::numeric / NULLIF(SUM(impressions), 0), 0), 1) AS avg_position
          FROM gsc_search_analytics
          WHERE client_id = $1 AND dimension_type = 'page' AND page IS NOT NULL
          GROUP BY page
-         HAVING SUM(impressions) >= $2 AND AVG(ctr) < $3
+         HAVING SUM(impressions) >= $2 AND (SUM(clicks)::numeric / NULLIF(SUM(impressions), 0)) < $3
          ORDER BY impressions DESC`,
         [clientId, minImpressions, maxCtrDecimal]
     );
     return res.rows;
 }
 
-async function getOpportunities(db, clientId, minPos = 8, maxPos = 20, minImpressions = 30) {
+async function getOpportunities(db, clientId, minPos = 4, maxPos = 25, minImpressions = 20) {
     const res = await db.query(
-        `SELECT query,
-            SUM(clicks)                              AS clicks,
-            SUM(impressions)                         AS impressions,
-            ROUND(AVG(ctr)::numeric * 100, 2)        AS ctr_pct,
-            ROUND(AVG(position)::numeric, 1)         AS avg_position
-         FROM gsc_search_analytics
-         WHERE client_id = $1 AND dimension_type = 'query' AND query IS NOT NULL
-         GROUP BY query
-         HAVING AVG(position) BETWEEN $2 AND $3 AND SUM(impressions) >= $4
-         ORDER BY impressions DESC`,
+        `WITH query_stats AS (
+            SELECT 
+                query,
+                SUM(clicks)                              AS clicks,
+                SUM(impressions)                         AS impressions,
+                COALESCE(SUM(clicks)::numeric / NULLIF(SUM(impressions), 0), 0) AS avg_ctr,
+                ROUND(COALESCE(SUM(clicks)::numeric / NULLIF(SUM(impressions), 0) * 100, 0), 2) AS ctr_pct,
+                ROUND(COALESCE(SUM(position * impressions)::numeric / NULLIF(SUM(impressions), 0), 0), 1) AS avg_position
+            FROM gsc_search_analytics
+            WHERE client_id = $1 AND dimension_type = 'query' AND query IS NOT NULL
+            GROUP BY query
+            HAVING (COALESCE(SUM(position * impressions)::numeric / NULLIF(SUM(impressions), 0), 0) BETWEEN $2 AND $3)
+               AND SUM(impressions) >= $4
+        ),
+        top_pages AS (
+            SELECT DISTINCT ON (query)
+                query,
+                page AS ranking_url
+            FROM gsc_search_analytics
+            WHERE client_id = $1 AND dimension_type = 'query_page' AND page IS NOT NULL
+            ORDER BY query, clicks DESC, impressions DESC
+        )
+        SELECT 
+            qs.query,
+            COALESCE(tp.ranking_url, '') AS ranking_url,
+            qs.clicks,
+            qs.impressions,
+            qs.ctr_pct,
+            qs.avg_position,
+            GREATEST(1, ROUND(qs.impressions * (0.055 - LEAST(0.05, qs.avg_ctr))))::int AS potential_clicks_gain,
+            LEAST(100, GREATEST(10, ROUND((LOG(GREATEST(10, qs.impressions)) * 15) + ((25 - qs.avg_position) * 2.5))))::int AS opportunity_score,
+            CASE 
+                WHEN qs.avg_position <= 10 AND qs.ctr_pct < 2.0 THEN 'Optimize Title & Meta description for search click-through'
+                WHEN qs.avg_position <= 10 THEN 'Add FAQ schema to capture rich snippet #0'
+                WHEN qs.avg_position <= 15 THEN 'Boost internal links & expand topic coverage to enter Top 5'
+                ELSE 'Strengthen page authority and backlinks to crack Page 1'
+            END AS recommended_action
+        FROM query_stats qs
+        LEFT JOIN top_pages tp ON tp.query = qs.query
+        ORDER BY opportunity_score DESC, qs.impressions DESC
+        LIMIT 50`,
         [clientId, minPos, maxPos, minImpressions]
     );
     return res.rows;

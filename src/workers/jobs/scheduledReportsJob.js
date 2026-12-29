@@ -6,7 +6,7 @@ const { startScheduledReports } = require('../scheduledReports');
 
 module.exports = {
     name: 'scheduled-reports',
-    runOnce: true, // startScheduledReports sets up its own '*/15 * * * *' cron
+    runOnce: true, // The worker starts its own one-minute poll.
     run: async (db) => {
         startScheduledReports(db);
     },

@@ -85,6 +85,20 @@ function pdSetText(selector, value) {
     if (element) element.textContent = value;
 }
 
+function pdNormalizeAuditAction(action) {
+    const title = String(action?.title || '');
+    if (!/score\s+is\s+null\/100/i.test(title)) return action;
+
+    const isTechnical = /technical/i.test(title);
+    return {
+        ...action,
+        title: isTechnical ? 'Technical SEO score not available' : 'On-page SEO score not available',
+        detail: isTechnical
+            ? 'Run a technical SEO audit to surface crawl, index, and sitemap issues.'
+            : 'Run an on-page analysis to surface title, meta, heading, and content issues.',
+    };
+}
+
 function pdSetHtml(selector, value) {
     const element = document.querySelector(selector);
     if (element) element.innerHTML = value;
@@ -129,10 +143,22 @@ function renderPdSummary(data) {
     pdSetText('#pdStatTop10', pdFormatNumber(s.top10));
     pdSetText('#pdStatAvg', s.avgPosition === null || s.avgPosition === undefined ? '—' : Number(s.avgPosition).toFixed(1));
     const tech = data.technical;
-    pdSetText('#pdStatTech', tech && tech.score !== null && tech.score !== undefined ? `${tech.score}` : '—');
+    pdSetText('#pdStatTech', tech && tech.score !== null && tech.score !== undefined ? `${tech.score}` : 'Not scored');
     pdSetText('#pdStatVolume', pdFormatNumber(s.totalSearchVolume));
     pdSetText('#pdStatAlerts', pdFormatNumber(data.alerts?.unreadCount || 0));
-    pdSetText('#pdStatGscClicks', data.gsc ? pdFormatNumber(data.gsc.clicks || 0) : '—');
+    const searchClicks = data.evidence?.searchClicks;
+    pdSetText('#pdStatGscClicks', searchClicks?.value == null ? '—' : pdFormatNumber(searchClicks.value));
+    pdSetHtml('#pdEvidenceList', Object.values(data.evidence || {}).map(entry => {
+        const period = entry.periodStart && entry.periodEnd
+            ? ` · ${String(entry.periodStart).slice(0, 10)} to ${String(entry.periodEnd).slice(0, 10)}`
+            : '';
+        const source = entry.property ? `${entry.source} (${entry.property})` : entry.source;
+        const time = entry.collectedAt ? `Collected ${entry.collectedAt.slice(0, 10)} UTC` : 'Collection date unavailable';
+        const value = entry.value == null ? 'Unavailable' : pdFormatNumber(entry.value);
+        const freshness = entry.freshness?.status === 'stale' ? ' · Stale' : entry.freshness?.status === 'fresh' ? ' · Fresh' : '';
+        return `<li><strong>${pdEscape(entry.label)}:</strong> ${pdEscape(value)}<br>
+            <small>${pdEscape(`${source} · ${time}${freshness}${period} · ${entry.coverage}`)}</small></li>`;
+    }).join(''));
     pdSetText('#pdStatGscScore', data.gsc?.performanceScore !== null && data.gsc?.performanceScore !== undefined ? data.gsc.performanceScore : '—');
 
     pdSetText('#pdMoveUp', pdFormatNumber(s.improvedRankings));
@@ -235,7 +261,7 @@ function renderPdTechnical(data) {
                 </svg>
                 <div class="pd-tech-number">
                     <strong>${score === null ? '—' : score}</strong>
-                    <small>/100</small>
+                    <small>${score === null ? 'Not scored' : '/100'}</small>
                 </div>
             </div>
             <div class="pd-tech-info">
@@ -275,7 +301,7 @@ function renderPdGsc(data) {
 
     container.innerHTML = `
         <div class="pd-gsc-summary">
-            <div><span>Clicks</span><strong>${pdFormatNumber(gsc.clicks || 0)}</strong></div>
+            <div><span>Sampled clicks</span><strong>${data.evidence?.searchClicks?.value == null ? '—' : pdFormatNumber(data.evidence.searchClicks.value)}</strong></div>
             <div><span>Impressions</span><strong>${pdFormatNumber(gsc.impressions || 0)}</strong></div>
             <div><span>CTR</span><strong>${ctr}</strong></div>
             <div><span>Avg position</span><strong>${position}</strong></div>
@@ -745,13 +771,347 @@ function bindRankedKwHandlers({ inputId, locInputId, btnId, exportId, addAllId, 
     }
 }
 
+async function renderPdQuickWins(data) {
+    const container = document.getElementById('pdQuickWinsBlock');
+    const badge = document.getElementById('pdQuickWinsCountBadge');
+    if (!container) return;
+
+    const projectId = data?.project?.id;
+    const clientId = data?.project?.client?.id || data?.project?.client_id || data?.project?.clientId;
+    if (!clientId) {
+        container.innerHTML = pdEmpty('No connected client for this project.', 'fa-circle-exclamation');
+        return;
+    }
+
+    container.innerHTML = '<div class="pd-empty-block" style="padding:20px;text-align:center;"><i class="fas fa-spinner fa-spin"></i> Analyzing search performance opportunities…</div>';
+
+    try {
+        const res = await api(`/api/gsc/opportunities/${clientId}`);
+        if (PD.currentProjectId !== projectId) return;
+        const opps = (res && res.data) || [];
+
+        if (badge) {
+            badge.textContent = `${opps.length} Opportunities`;
+            badge.className = opps.length > 0 ? 'badge badge-success' : 'badge badge-secondary';
+        }
+
+        if (!opps.length) {
+            container.innerHTML = `
+                <div class="pd-empty" style="padding: 24px;">
+                    <div class="pd-empty-icon"><i class="fas fa-bullseye"></i></div>
+                    <h3>No High-CTR Opportunities Found</h3>
+                    <p>When keywords rank on positions 4–20 with >20 search impressions, they will automatically be prioritized here with exact gain projections.</p>
+                </div>
+            `;
+            return;
+        }
+
+        container.innerHTML = `
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Keyword & Target URL</th>
+                        <th>Current Rank</th>
+                        <th>Impressions / Clicks</th>
+                        <th>Current CTR</th>
+                        <th>Est. Monthly Lift</th>
+                        <th>Score</th>
+                        <th>Recommended Action</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${opps.map((o) => {
+                        const scoreClass = o.opportunity_score >= 70 ? 'high' : o.opportunity_score >= 40 ? 'medium' : '';
+                        const cleanUrl = o.ranking_url ? o.ranking_url.replace(/^https?:\/\//, '') : '';
+                        return `
+                            <tr>
+                                <td>
+                                    <strong>${pdEscape(o.query)}</strong>
+                                    ${o.ranking_url ? `<br><a href="${pdEscape(o.ranking_url)}" target="_blank" rel="noopener noreferrer" class="pd-url-link" title="${pdEscape(o.ranking_url)}"><i class="fas fa-link" style="font-size:10px;"></i> ${pdEscape(cleanUrl.length > 35 ? cleanUrl.slice(0, 35) + '…' : cleanUrl)}</a>` : ''}
+                                </td>
+                                <td>
+                                    <span class="pd-ranked-kw-pos ${pdRankClass(o.avg_position)}">#${o.avg_position}</span>
+                                </td>
+                                <td>
+                                    <strong>${pdFormatNumber(o.impressions)}</strong> impr.
+                                    <br><small style="color:var(--gray);">${pdFormatNumber(o.clicks)} clicks</small>
+                                </td>
+                                <td>
+                                    <strong style="color:${o.ctr_pct < 2 ? '#dc2626' : '#d97706'};">${o.ctr_pct}%</strong>
+                                </td>
+                                <td>
+                                    <span class="pd-gain-pill"><i class="fas fa-arrow-trend-up"></i> +${pdFormatNumber(o.potential_clicks_gain)} clicks/mo</span>
+                                </td>
+                                <td>
+                                    <span class="pd-score-badge ${scoreClass}" title="Opportunity Score: ${o.opportunity_score}/100">${o.opportunity_score}</span>
+                                </td>
+                                <td>
+                                    <span style="font-size:0.83rem;color:var(--dark);">${pdEscape(o.recommended_action)}</span>
+                                </td>
+                                <td>
+                                    <div class="pd-action-btn-group">
+                                        ${o.ranking_url ? `
+                                            <button class="pd-mini-btn" data-action="optimize-page" data-url="${pdEscape(o.ranking_url)}" data-kw="${pdEscape(o.query)}" title="Open in Page Optimizer">
+                                                <i class="fas fa-bolt"></i> Optimize
+                                            </button>
+                                        ` : ''}
+                                        <button class="pd-mini-btn btn-task" data-action="create-task" data-kw="${pdEscape(o.query)}" data-url="${pdEscape(o.ranking_url || '')}" data-gain="${o.potential_clicks_gain}" data-action-text="${pdEscape(o.recommended_action)}" title="Create prioritized SEO task">
+                                            <i class="fas fa-plus"></i> Task
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                        `;
+                    }).join('')}
+                </tbody>
+            </table>
+        `;
+
+        // Bind action handlers
+        container.querySelectorAll('button[data-action="optimize-page"]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const url = btn.dataset.url;
+                const kw = btn.dataset.kw;
+                if (typeof window.navigateTo === 'function') {
+                    window.navigateTo('page-optimization');
+                    setTimeout(() => {
+                        const urlInput = document.getElementById('poUrl');
+                        const kwInput = document.getElementById('poKeyword');
+                        if (urlInput && url) urlInput.value = url;
+                        if (kwInput && kw) kwInput.value = kw;
+                        const analyzeBtn = document.getElementById('poAnalyzeBtn');
+                        if (analyzeBtn) analyzeBtn.click();
+                    }, 150);
+                }
+            });
+        });
+
+        container.querySelectorAll('button[data-action="create-task"]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const kw = btn.dataset.kw;
+                const url = btn.dataset.url;
+                const gain = btn.dataset.gain;
+                const actionText = btn.dataset.actionText;
+                const orig = btn.innerHTML;
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                try {
+                    const result = await api('/api/tasks', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            projectId,
+                            title: `High-CTR Quick Win: Optimize for "${kw}"`,
+                            description: `${actionText}. Target URL: ${url || 'N/A'}. Estimated traffic lift: +${gain} clicks/month.`,
+                            category: 'on-page',
+                            priority: 'high',
+                            impact: 'high',
+                            effort: 'medium',
+                        }),
+                    });
+                    if (!result?.success) throw new Error(result?.error || 'Failed to create task');
+                    showSuccess(`Task created for "${kw}"!`);
+                    btn.innerHTML = '<i class="fas fa-check"></i> Added';
+                } catch (err) {
+                    showError(err.message || 'Failed to create task');
+                    btn.disabled = false;
+                    btn.innerHTML = orig;
+                }
+            });
+        });
+
+    } catch (err) {
+        if (PD.currentProjectId !== projectId) return;
+        console.error('Failed to load GSC quick wins', err);
+        container.innerHTML = pdEmpty('Could not load quick-win opportunities: ' + (err.message || ''), 'fa-triangle-exclamation');
+    }
+}
+
+let pdGapItemsCache = [];
+let pdGapFilter = 'all';
+let pdGapProjectId = null;
+
+async function renderPdCompetitorGap(data) {
+    const container = document.getElementById('pdCompetitorGapBlock');
+    if (!container) return;
+
+    const projectId = data?.project?.id;
+    if (!projectId) {
+        container.innerHTML = pdEmpty('No project selected', 'fa-circle-exclamation');
+        return;
+    }
+
+    container.innerHTML = '<div class="pd-empty-block" style="padding:20px;text-align:center;"><i class="fas fa-spinner fa-spin"></i> Loading competitor gap matrix…</div>';
+    pdGapProjectId = projectId;
+    pdGapItemsCache = [];
+
+    try {
+        const res = await api(`/api/competitors/gap/${projectId}`);
+        if (PD.currentProjectId !== projectId || pdGapProjectId !== projectId) return;
+        if (!res || !res.ok) {
+            container.innerHTML = pdEmpty('Could not load competitor gap data.', 'fa-chess-knight');
+            return;
+        }
+
+        const summary = res.summary || {};
+        pdGapItemsCache = res.gapKeywords || [];
+
+        // Update count badges
+        const totalBadge = document.getElementById('pdGapTotalBadge');
+        if (totalBadge) totalBadge.textContent = `${summary.totalKeywords || 0} Terms`;
+
+        const allCount = document.getElementById('pdGapAllCount');
+        if (allCount) allCount.textContent = summary.totalKeywords || 0;
+
+        const missingCount = document.getElementById('pdGapMissingCount');
+        if (missingCount) missingCount.textContent = summary.missingCount || 0;
+
+        const weakCount = document.getElementById('pdGapWeakCount');
+        if (weakCount) weakCount.textContent = summary.weakCount || 0;
+
+        const oppCount = document.getElementById('pdGapOppCount');
+        if (oppCount) oppCount.textContent = summary.opportunityCount || 0;
+
+        const winCount = document.getElementById('pdGapWinCount');
+        if (winCount) winCount.textContent = summary.winningCount || 0;
+
+        // Insufficient-evidence counts (elements optional — guarded).
+        const unavCount = document.getElementById('pdGapUnavailableCount');
+        if (unavCount) unavCount.textContent = summary.unavailableCount || 0;
+        const unknownCount = document.getElementById('pdGapUnknownContextCount');
+        if (unknownCount) unknownCount.textContent = summary.unknownContextCount || 0;
+        if (totalBadge) {
+            const parts = [`${summary.totalKeywords || 0} Terms`];
+            if (summary.unavailableCount) parts.push(`${summary.unavailableCount} need evidence`);
+            totalBadge.textContent = parts.join(' · ');
+            totalBadge.title = res.collectionDepth || res.scope || '';
+        }
+
+        renderFilteredCompetitorGapTable();
+    } catch (err) {
+        if (PD.currentProjectId !== projectId || pdGapProjectId !== projectId) return;
+        console.error('Failed to load competitor gap matrix', err);
+        container.innerHTML = pdEmpty('Could not load competitor gap matrix: ' + (err.message || ''), 'fa-triangle-exclamation');
+    }
+}
+
+function renderFilteredCompetitorGapTable() {
+    const container = document.getElementById('pdCompetitorGapBlock');
+    if (!container || !pdGapProjectId || pdGapProjectId !== PD.currentProjectId) return;
+    const projectId = pdGapProjectId;
+
+    const filtered = pdGapFilter === 'all'
+        ? pdGapItemsCache
+        : pdGapItemsCache.filter(item => item.gapType === pdGapFilter);
+
+    if (!filtered.length) {
+        container.innerHTML = `
+            <div class="pd-empty" style="padding: 24px;">
+                <div class="pd-empty-icon"><i class="fas fa-filter"></i></div>
+                <h3>No keywords match this filter (${pdEscape(pdGapFilter)})</h3>
+                <p>Try switching to "All" or adding more target keywords to this project.</p>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = `
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Target Keyword</th>
+                    <th>Intent / Volume</th>
+                    <th>Status</th>
+                    <th>Client Rank</th>
+                    <th>Top Competitor</th>
+                    <th>Recommended Strategy</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${filtered.map(item => {
+                    // Insufficient-evidence states are shown explicitly: a null
+                    // rank is "Unranked" ONLY for a valid no-match within a
+                    // known depth; otherwise the collection status is shown.
+                    const statusLabel = item.clientStatus === 'no_match' ? 'Not in top 50'
+                        : item.clientStatus === 'never_collected' ? 'Not checked'
+                        : item.clientStatus === 'failed' ? 'Check failed'
+                        : item.clientStatus === 'stale' ? 'Stale' : null;
+                    const clientRankHtml = item.clientRank
+                        ? `<span class="pd-ranked-kw-pos ${pdRankClass(item.clientRank)}">#${item.clientRank}</span>${item.clientStatus === 'stale' ? ' <small style="color:var(--gray);">(stale)</small>' : ''}`
+                        : `<span class="pd-ranked-kw-pos none">${pdEscape(statusLabel || 'Unranked')}</span>`;
+                    const compRankHtml = item.topCompetitorRank
+                        ? `<span class="pd-ranked-kw-pos ${pdRankClass(item.topCompetitorRank)}">#${item.topCompetitorRank}</span>${item.competitorStatus === 'stale' ? ' <small style="color:var(--gray);">(stale)</small>' : ''}`
+                        : `<span class="pd-ranked-kw-pos none">—</span>`;
+                    const substatusHtml = (item.gapType === 'neutral' && item.substatus)
+                        ? `<br><small style="color:var(--gray);">${pdEscape({ 'unknown-context': 'insufficient evidence: unknown search context', 'stale': 'stale observations', 'incomparable': 'incomparable search contexts', 'unavailable': 'insufficient evidence', 'monitor': 'monitoring' }[item.substatus] || item.substatus)}</small>`
+                        : '';
+                    const evidenceHtml = (() => {
+                        const bits = [];
+                        if (item.clientCheckedAt) bits.push(`client observed ${pdEscape(new Date(item.clientCheckedAt).toLocaleDateString())}`);
+                        if (item.competitorCheckedAt) bits.push(`competitor observed ${pdEscape(new Date(item.competitorCheckedAt).toLocaleDateString())}`);
+                        if (item.compatibility && item.compatibility !== 'compatible') bits.push(`context: ${pdEscape(item.compatibility)}`);
+                        const limits = Array.isArray(item.limitations) ? item.limitations.filter(Boolean) : [];
+                        const title = [...bits, ...limits].join(' · ');
+                        return title ? `<br><small style="color:var(--gray);" title="${pdEscape(title)}">Evidence: ${pdEscape(bits.join('; ') || 'none recorded')}</small>` : '';
+                    })();
+
+                    return `
+                        <tr>
+                            <td>
+                                <strong>${pdEscape(item.keyword)}</strong>
+                            </td>
+                            <td>
+                                <span class="badge badge-secondary" style="font-size:0.75rem;">${pdEscape(item.intent || 'commercial')}</span>
+                                <br><small style="color:var(--gray);">Vol ${pdFormatNumber(item.searchVolume)}</small>
+                            </td>
+                            <td>
+                                <span class="pd-gap-badge ${pdEscape(item.gapType)}">
+                                    ${item.gapType === 'missing' ? '<i class="fas fa-circle-xmark"></i> Missing' :
+                                      item.gapType === 'weak' ? '<i class="fas fa-triangle-exclamation"></i> Weak' :
+                                      item.gapType === 'opportunity' ? '<i class="fas fa-bolt"></i> Opportunity' :
+                                      item.gapType === 'winning' ? '<i class="fas fa-trophy"></i> Dominating' :
+                                      'Neutral'}
+                                </span>${substatusHtml}
+                            </td>
+                            <td>${clientRankHtml}</td>
+                            <td>
+                                <strong>${pdEscape(item.topCompetitorDomain)}</strong>
+                                ${item.topCompetitorRank ? ` (${compRankHtml})` : ''}
+                            </td>
+                            <td>
+                                <span style="font-size:0.83rem;color:var(--dark);">${pdEscape(item.action)}</span>${evidenceHtml}
+                            </td>
+                            <td>
+                                <div class="pd-action-btn-group">
+                                    ${['missing', 'weak', 'opportunity'].includes(item.gapType) ? `
+                                    <button class="pd-mini-btn btn-task" data-action="create-gap-task" data-keyword-id="${pdEscape(String(item.keywordId))}" title="Create evidence-linked gap task">
+                                        <i class="fas fa-plus"></i> Task
+                                    </button>` : '—'}
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                }).join('')}
+            </tbody>
+        </table>
+    `;
+
+    // Bind task creation for gap items
+    container.querySelectorAll('button[data-action="create-gap-task"]').forEach(btn => {
+        btn.addEventListener('click', () => queueKeywordTask(projectId, btn.dataset.keywordId, 'gap', btn));
+    });
+}
+
 function renderPdDashboard(data) {
     renderPdHeader(data);
     renderPdSummary(data);
     renderPdKeywords(data);
     renderPdCompetitors(data);
+    renderPdCompetitorGap(data);
     renderPdTechnical(data);
     renderPdGsc(data);
+    renderPdQuickWins(data);
     renderPdRankedKeywords(data);
     renderPdContentGaps(data);
     renderPdAlerts(data);
@@ -763,6 +1123,9 @@ function renderPdDashboard(data) {
 }
 
 function pdShowEmpty(message) {
+    pdSetText('#pdProjectName', 'Select a project');
+    pdSetText('#pdProjectSub', '');
+    pdSetHtml('#pdProjectMeta', '');
     const body = document.querySelector(PD_BODY);
     if (body) body.style.display = 'none';
     const empty = document.querySelector(PD_EMPTY);
@@ -791,12 +1154,14 @@ async function loadProjectDashboard(projectId, { force = false } = {}) {
         if (body) body.style.display = '';
         if (empty) empty.style.display = 'none';
         const data = await api(`/api/projects/${projectId}/dashboard`);
+        if (PD.currentProjectId !== projectId) return;
         if (data && data.error) {
             throw new Error(data.error);
         }
         PD.cache.set(projectId, data);
         renderPdDashboard(data);
     } catch (err) {
+        if (PD.currentProjectId !== projectId) return;
         console.error('Failed to load project dashboard', err);
         showError(err.message || 'Could not load project dashboard');
         const body = document.querySelector(PD_BODY);
@@ -812,7 +1177,7 @@ async function populateProjectDashboardSelect() {
         const projects = data.projects || [];
         const current = PD.currentProjectId;
         select.innerHTML = '<option value="">Select a project…</option>' + projects.map(p => `
-            <option value="${pdEscape(p.id)}">${pdEscape(p.client_name)} · ${pdEscape(p.name)}</option>
+            <option value="${pdEscape(p.id)}" data-client="${pdEscape(p.client_id)}">${pdEscape(p.client_name)} · ${pdEscape(p.name)}</option>
         `).join('');
         if (current && projects.some(p => p.id === current)) {
             select.value = current;
@@ -833,7 +1198,9 @@ async function initProjectDashboard() {
         select.dataset.bound = '1';
         select.addEventListener('change', () => {
             PD.currentProjectId = select.value;
+            window.workspaceContext.set(select.selectedOptions[0]?.dataset.client || '', select.value);
             if (select.value) {
+                pdShowEmpty('Loading selected project…');
                 loadProjectDashboard(select.value);
             } else {
                 pdShowEmpty();
@@ -855,6 +1222,32 @@ async function initProjectDashboard() {
         });
     }
 
+    const refreshQuickWinsBtn = document.querySelector('#pdRefreshQuickWinsBtn');
+    if (refreshQuickWinsBtn && !refreshQuickWinsBtn.dataset.bound) {
+        refreshQuickWinsBtn.dataset.bound = '1';
+        refreshQuickWinsBtn.addEventListener('click', () => {
+            const data = PD.cache.get(PD.currentProjectId);
+            if (data) renderPdQuickWins(data);
+        });
+    }
+
+    const gapPillsContainer = document.querySelector('#pdGapFilterPills');
+    if (gapPillsContainer && !gapPillsContainer.dataset.bound) {
+        gapPillsContainer.dataset.bound = '1';
+        gapPillsContainer.addEventListener('click', (e) => {
+            const pill = e.target.closest('.pd-pill');
+            if (!pill) return;
+            gapPillsContainer.querySelectorAll('.pd-pill').forEach(p => p.classList.remove('active'));
+            pill.classList.add('active');
+            pdGapFilter = pill.dataset.gapFilter || 'all';
+            renderFilteredCompetitorGapTable();
+        });
+    }
+
+    await window.workspaceContext.ready();
+    const selectedProjectId = window.workspaceContext.get().projectId;
+    if (selectedProjectId !== PD.currentProjectId) pdShowEmpty('Loading selected project…');
+    PD.currentProjectId = selectedProjectId;
     const projects = await populateProjectDashboardSelect();
 
     if (!projects.length) {
@@ -864,14 +1257,17 @@ async function initProjectDashboard() {
     }
 
     if (!PD.currentProjectId || !projects.some(p => p.id === PD.currentProjectId)) {
-        PD.currentProjectId = projects[0].id;
+        PD.currentProjectId = null;
+        pdShowEmpty('Choose a project to view its evidence and next actions.');
+        return;
     }
     select.value = PD.currentProjectId;
     await loadProjectDashboard(PD.currentProjectId);
 }
 
-window.openProjectDashboard = function (projectId) {
-    PD.currentProjectId = projectId;
+window.openProjectDashboard = async function (projectId) {
+    await window.workspaceContext.ready({ refresh: true });
+    window.workspaceContext.set('', projectId);
     if (typeof window.navigateTo === 'function') {
         window.navigateTo('project-dashboard');
     } else {
@@ -1037,7 +1433,7 @@ function pdRenderAuditPanel(audit, fallbackMessage) {
     const summary = audit.summary || {};
     const score = summary.score;
     const headline = summary.headline || 'Audit complete';
-    const actions = summary.actions || [];
+    const actions = (summary.actions || []).map(pdNormalizeAuditAction);
     const scoreClass = score == null ? '' : (score >= 80 ? 'good' : score >= 60 ? 'ok' : 'bad');
 
     panel.style.display = '';
@@ -1046,7 +1442,7 @@ function pdRenderAuditPanel(audit, fallbackMessage) {
             <div class="pd-audit-headline">
                 <div class="pd-audit-score ${scoreClass}">
                     <div class="pd-audit-score-num">${score != null ? score : '—'}</div>
-                    <div class="pd-audit-score-label">/ 100</div>
+                    <div class="pd-audit-score-label">${score != null ? '/ 100' : 'Not scored'}</div>
                 </div>
                 <div class="pd-audit-headline-text">
                     <h3>${pdEscape(headline)}</h3>
@@ -1295,4 +1691,3 @@ async function pdRetryAudit(auditId) {
         alert('Retry failed: ' + err.message);
     }
 }
-

@@ -23,6 +23,23 @@
                         </div>
                     </div>
 
+                    <section class="markup-validation" aria-labelledby="markup-validation-heading">
+                        <h2 id="markup-validation-heading">Validate schema or sitemap</h2>
+                        <p>Run local JSON-LD and Sitemap protocol checks. Select a project to save findings for tasks and reports.</p>
+                        <form id="markup-validation-form">
+                            <label for="markup-kind">Document type</label>
+                            <select id="markup-kind">
+                                <option value="schema">Schema JSON-LD</option>
+                                <option value="sitemap">Sitemap XML</option>
+                            </select>
+                            <label for="markup-document">Document</label>
+                            <textarea id="markup-document" rows="6" required></textarea>
+                            <button class="btn btn-primary" type="submit">Validate document</button>
+                        </form>
+                        <p id="markup-status" role="status"></p>
+                        <ul id="markup-findings"></ul>
+                    </section>
+
                     <!-- Mode tabs -->
                     <div class="sitemap-tabs">
                         <button class="sitemap-tab active" id="smTabQuick" data-tab="quick">
@@ -231,7 +248,7 @@
                                         <button class="btn btn-sm btn-outline" id="smQuickCopyPublicBtn" title="Copy public sitemap URL">
                                             <i class="fas fa-link"></i> Public URL
                                         </button>
-                                        <button class="btn btn-sm btn-outline" id="smQuickValidateBtn" title="Validate against Google spec">
+                                        <button class="btn btn-sm btn-outline" id="smQuickValidateBtn" title="Run local Sitemap protocol checks">
                                             <i class="fas fa-shield-halved"></i> Validate
                                         </button>
                                         <button class="btn btn-sm btn-outline" id="smQuickToggleUrlsBtn"><i class="fas fa-list"></i> Show URL list</button>

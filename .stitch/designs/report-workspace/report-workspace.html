@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Evidence Desk - Q4 Organic Strategy Review</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;650;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+          darkMode: "class",
+          theme: {
+            extend: {
+              "colors": {
+                      "secondary-fixed": "#dde4de",
+                      "on-secondary-container": "#5d645f",
+                      "quiet-moss": "#66706A",
+                      "outline-variant": "#ddc1b7",
+                      "on-tertiary": "#ffffff",
+                      "error-brick": "#A43D35",
+                      "tertiary-fixed": "#b3ebff",
+                      "inverse-primary": "#ffb59a",
+                      "warning-ochre": "#966617",
+                      "error-container": "#ffdad6",
+                      "on-tertiary-container": "#edfaff",
+                      "error": "#ba1a1a",
+                      "secondary-fixed-dim": "#c1c8c2",
+                      "on-primary": "#ffffff",
+                      "primary-container": "#b7552c",
+                      "on-tertiary-fixed-variant": "#004e5f",
+                      "on-surface": "#231916",
+                      "background": "#fff8f6",
+                      "on-error": "#ffffff",
+                      "surface-container": "#fdeae3",
+                      "tertiary": "#006277",
+                      "surface-container-lowest": "#ffffff",
+                      "tertiary-container": "#007c96",
+                      "secondary-container": "#dae2db",
+                      "secondary": "#59605b",
+                      "inverse-on-surface": "#ffede7",
+                      "on-background": "#231916",
+                      "primary-fixed-dim": "#ffb59a",
+                      "on-error-container": "#93000a",
+                      "surface-dim": "#e9d6d0",
+                      "on-surface-variant": "#56423b",
+                      "primary-fixed": "#ffdbce",
+                      "on-tertiary-fixed": "#001f27",
+                      "surface-container-highest": "#f2ded8",
+                      "surface-container-low": "#fff1ec",
+                      "surface-bright": "#fff8f6",
+                      "on-primary-fixed-variant": "#7e2c03",
+                      "inverse-surface": "#392e2a",
+                      "surface-container-high": "#f8e4de",
+                      "primary": "#973e16",
+                      "on-secondary-fixed-variant": "#414844",
+                      "success-green": "#28704D",
+                      "tertiary-fixed-dim": "#79d3ef",
+                      "on-secondary-fixed": "#161d19",
+                      "paper-canvas": "#F6F5F0",
+                      "surface": "#fff8f6",
+                      "structural-line": "#D9DDD5",
+                      "surface-tint": "#9e421b",
+                      "on-primary-container": "#fff6f4",
+                      "surface-variant": "#f2ded8",
+                      "outline": "#89726a",
+                      "on-secondary": "#ffffff",
+                      "on-primary-fixed": "#370e00",
+                      "clean-surface": "#FFFFFF",
+                      
+                      "charcoal-ink": "#1D2420",
+                      "copper-signal": "#B7552C"
+              },
+              "borderRadius": {
+                      "DEFAULT": "0.125rem",
+                      "lg": "0.25rem",
+                      "xl": "0.5rem",
+                      "full": "0.75rem"
+              },
+              "spacing": {
+                      "gutter": "1.5rem",
+                      "unit": "4px",
+                      "margin-mobile": "1rem",
+                      "max-width": "1280px",
+                      "rail-width": "240px"
+              },
+              "fontFamily": {
+                      "label-sm": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "label-md": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "data-mono-sm": [
+                              "IBM Plex Mono"
+                      ],
+                      "body-md": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "headline-sm": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "headline-lg": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "data-mono": [
+                              "IBM Plex Mono"
+                      ],
+                      "body-lg": [
+                              "Plus Jakarta Sans"
+                      ],
+                      "headline-md": [
+                              "Plus Jakarta Sans"
+                      ]
+              },
+              "fontSize": {
+                      "label-sm": [
+                              "12px",
+                              {
+                                      "lineHeight": "16px",
+                                      "fontWeight": "500"
+                              }
+                      ],
+                      "label-md": [
+                              "13px",
+                              {
+                                      "lineHeight": "18px",
+                                      "fontWeight": "500"
+                              }
+                      ],
+                      "data-mono-sm": [
+                              "13px",
+                              {
+                                      "lineHeight": "18px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "body-md": [
+                              "15px",
+                              {
+                                      "lineHeight": "22px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "headline-sm": [
+                              "18px",
+                              {
+                                      "lineHeight": "24px",
+                                      "fontWeight": "650"
+                              }
+                      ],
+                      "headline-lg": [
+                              "32px",
+                              {
+                                      "lineHeight": "40px",
+                                      "letterSpacing": "-0.02em",
+                                      "fontWeight": "700"
+                              }
+                      ],
+                      "data-mono": [
+                              "14px",
+                              {
+                                      "lineHeight": "20px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "body-lg": [
+                              "16px",
+                              {
+                                      "lineHeight": "24px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "headline-md": [
+                              "24px",
+                              {
+                                      "lineHeight": "32px",
+                                      "letterSpacing": "-0.01em",
+                                      "fontWeight": "650"
+                              }
+                      ]
+              }
+      },
+          },
+        }
+      </script>
+</head>
+<body class="bg-paper-canvas text-charcoal-ink font-body-md antialiased overflow-hidden w-full h-screen flex">
+<!-- SideNavBar -->
+<nav class="fixed left-0 top-0 h-full w-[240px] bg-paper-canvas border-r border-structural-line flex flex-col p-4 z-50">
+<div class="mb-8">
+<h1 class="text-headline-sm font-headline-lg tracking-tight text-primary">Evidence Desk</h1>
+<p class="text-label-sm font-label-sm text-quiet-moss mt-1">Senior SEO Analyst</p>
+</div>
+<ul class="space-y-1 flex-1">
+<li>
+<a class="flex items-center gap-3 px-3 py-2 text-quiet-moss hover:bg-secondary-fixed transition-colors rounded-lg group" href="#">
+<span class="material-symbols-outlined text-xl group-hover:text-primary transition-colors">dashboard</span>
+<span class="text-label-md font-label-md">Overview</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-3 px-3 py-2 text-quiet-moss hover:bg-secondary-fixed transition-colors rounded-lg group" href="#">
+<span class="material-symbols-outlined text-xl group-hover:text-primary transition-colors">analytics</span>
+<span class="text-label-md font-label-md">Data Health</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-3 px-3 py-2 text-quiet-moss hover:bg-secondary-fixed transition-colors rounded-lg group" href="#">
+<span class="material-symbols-outlined text-xl group-hover:text-primary transition-colors">checklist</span>
+<span class="text-label-md font-label-md">Work</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-3 px-3 py-2 text-primary font-bold bg-secondary-container rounded-lg translate-y-px transition-all duration-100" href="#">
+<span class="material-symbols-outlined text-xl">assessment</span>
+<span class="text-label-md font-label-md">Reports</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-3 px-3 py-2 text-quiet-moss hover:bg-secondary-fixed transition-colors rounded-lg group" href="#">
+<span class="material-symbols-outlined text-xl group-hover:text-primary transition-colors">build</span>
+<span class="text-label-md font-label-md">Tools</span>
+</a>
+</li>
+</ul>
+<button class="w-full mt-4 bg-copper-signal text-paper-canvas py-2 rounded-lg text-label-md font-label-md active:translate-y-px transition-transform hover:opacity-90">
+            New Analysis
+        </button>
+<ul class="space-y-1 mt-6 border-t border-structural-line pt-4">
+<li>
+<a class="flex items-center gap-3 px-3 py-2 text-quiet-moss hover:bg-secondary-fixed transition-colors rounded-lg group" href="#">
+<span class="material-symbols-outlined text-xl group-hover:text-primary transition-colors">settings</span>
+<span class="text-label-md font-label-md">Settings</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-3 px-3 py-2 text-quiet-moss hover:bg-secondary-fixed transition-colors rounded-lg group" href="#">
+<span class="material-symbols-outlined text-xl group-hover:text-primary transition-colors">help</span>
+<span class="text-label-md font-label-md">Support</span>
+</a>
+</li>
+</ul>
+</nav>
+<!-- Main Content Area -->
+<div class="ml-[240px] flex-1 flex flex-col h-full overflow-hidden bg-clean-surface">
+<!-- TopAppBar -->
+<header class="flex justify-between items-center h-16 px-gutter border-b border-structural-line bg-clean-surface sticky top-0 z-40 w-full shrink-0">
+<div class="flex items-center gap-6">
+<span class="text-headline-sm font-headline-md text-on-surface">Client OS</span>
+<nav class="flex gap-4 h-full">
+<a class="text-primary border-b-2 border-primary pb-1 flex items-center h-full opacity-80 transition-opacity" href="#">
+<span class="text-label-sm font-label-sm">Draft</span>
+</a>
+<a class="text-on-surface-variant hover:text-primary flex items-center h-full transition-colors" href="#">
+<span class="text-label-sm font-label-sm">Needs Attention</span>
+</a>
+</nav>
+</div>
+<div class="flex items-center gap-4">
+<div class="text-right mr-4">
+<p class="text-data-mono-sm font-data-mono-sm text-quiet-moss">Snapshot: 2023-10-24 09:00</p>
+</div>
+<button class="px-4 py-1.5 border border-structural-line rounded-lg text-label-sm font-label-sm hover:bg-paper-canvas transition-colors">Save Draft</button>
+<button class="px-4 py-1.5 bg-copper-signal text-clean-surface rounded-lg text-label-sm font-label-sm hover:opacity-90 transition-opacity active:translate-y-px">Export Report</button>
+<div class="flex items-center gap-2 border-l border-structural-line pl-4 ml-2">
+<button class="text-quiet-moss hover:text-primary transition-colors"><span class="material-symbols-outlined">notifications</span></button>
+<button class="text-quiet-moss hover:text-primary transition-colors"><span class="material-symbols-outlined">history</span></button>
+<img alt="User Avatar" class="w-8 h-8 rounded-full border border-structural-line ml-2 object-cover" data-alt="Professional headshot of a senior analyst, neutral background, sharp focus, editorial style, warm lighting, 8k resolution, photorealistic" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBSokLi7cX0gi6pMhLFJEj10uidMFNmiIcSNbPXPUofXDqYDFcSTXBpmSdDBvJu66Vy54PUhEVZrYNFAqRlsJVwRSb52BSerGY4dWY1Ss0fFSSIPBWLC-F9A-FJSMVfEs81bFgb0tIobvT3dsyg7Qbh50lDjbxJ7Xh_lRCGDoFpjq7XPsQeC2j9WXh41JiVQ49Nvs1koLemmFoWqbVOpMRCj1bALHLxkcmvgODj8PpZul_4iAIoL_KzO8YpXf4ug73uJOubqL9I70mG"/>
+</div>
+</div>
+</header>
+<!-- Workbench Layout (3:2 split) -->
+<div class="flex-1 flex overflow-hidden">
+<!-- Document Canvas -->
+<main class="flex-[3] overflow-y-auto p-8 border-r border-structural-line pb-32 scroll-smooth">
+<!-- Report Readiness Strip -->
+<div class="bg-surface-container-highest border-l-4 border-error-brick p-4 flex justify-between items-center mb-8">
+<div class="flex items-center gap-3">
+<span class="material-symbols-outlined text-error-brick">warning</span>
+<p class="text-body-md font-body-md text-charcoal-ink"><strong class="font-650">3 sources require attention</strong> before delivery</p>
+</div>
+<button class="text-error-brick text-label-md font-label-md hover:underline decoration-1 underline-offset-2">Resolve All</button>
+</div>
+<!-- Document Header -->
+<div class="mb-12 border-b border-structural-line pb-6">
+<p class="text-label-sm font-label-sm text-quiet-moss uppercase tracking-widest mb-2">Acme Corp / Reporting</p>
+<h2 class="text-headline-lg font-headline-lg text-charcoal-ink mb-2">Q4 Organic Strategy Review</h2>
+<p class="text-body-md font-body-md text-quiet-moss max-w-2xl">Analysis of technical foundation, content visibility, and recommended work streams based on Q3 performance data.</p>
+</div>
+<!-- Executive Summary -->
+<section class="mb-12">
+<h3 class="text-headline-sm font-headline-sm mb-4">1. Executive Summary</h3>
+<div class="pl-4 border-l-2 border-structural-line">
+<p class="text-body-md font-body-md text-charcoal-ink leading-relaxed max-w-3xl">
+                            Despite algorithmic volatility in late Q3, the core technical foundation remains stable. However, a significant gap exists in our keyword visibility tracking, obscuring the impact of the recent migration. 
+                            <span class="bg-surface-container px-1 font-500">Current active visibility is down 12%</span> in the primary tracked set, necessitating immediate remediation of search console data pipelines.
+                        </p>
+</div>
+</section>
+<!-- Organic Search Performance -->
+<section class="mb-12">
+<h3 class="text-headline-sm font-headline-sm mb-4">2. Organic Search Performance</h3>
+<div class="border border-structural-line">
+<div class="grid grid-cols-12 gap-0 border-b border-structural-line bg-paper-canvas px-4 py-2">
+<div class="col-span-4 text-label-sm font-label-sm text-quiet-moss">Metric</div>
+<div class="col-span-3 text-label-sm font-label-sm text-quiet-moss text-right">Current</div>
+<div class="col-span-3 text-label-sm font-label-sm text-quiet-moss text-right">YoY</div>
+<div class="col-span-2 text-label-sm font-label-sm text-quiet-moss text-right">Status</div>
+</div>
+<div class="grid grid-cols-12 gap-0 border-b border-structural-line px-4 py-3 items-center hover:bg-paper-canvas transition-colors group cursor-default">
+<div class="col-span-4 text-body-md font-body-md">Total Clicks</div>
+<div class="col-span-3 text-data-mono font-data-mono text-right">42,851</div>
+<div class="col-span-3 text-data-mono font-data-mono text-right text-quiet-moss">
+<span class="text-error-brick flex items-center justify-end gap-1">
+<span class="material-symbols-outlined text-[16px]">sync_problem</span>
+                                    Unavailable
+                                </span>
+</div>
+<div class="col-span-2 flex justify-end items-center gap-2">
+<span class="flex items-center gap-1 text-[11px] font-label-sm text-success-green border border-structural-line px-1.5 py-0.5 rounded bg-clean-surface">
+<span class="w-1.5 h-1.5 rounded-full bg-success-green"></span> Fresh
+                                </span>
+<button class="text-label-sm font-label-sm text-copper-signal opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">policy</span>
+                                    Evidence
+                                </button>
+</div>
+</div>
+<div class="px-4 py-3 bg-surface-container-low flex justify-between items-center">
+<p class="text-label-sm font-label-sm text-charcoal-ink">YoY data missing. Historical pipeline interrupted.</p>
+<button class="text-label-sm font-label-sm text-copper-signal underline decoration-1 underline-offset-2">Connect GSC 2022 data</button>
+</div>
+</div>
+</section>
+<!-- Technical Health -->
+<section class="mb-12">
+<h3 class="text-headline-sm font-headline-sm mb-4">3. Technical Health</h3>
+<div class="border border-structural-line">
+<div class="grid grid-cols-12 gap-0 border-b border-structural-line bg-paper-canvas px-4 py-2">
+<div class="col-span-6 text-label-sm font-label-sm text-quiet-moss">Crawl Segment</div>
+<div class="col-span-4 text-label-sm font-label-sm text-quiet-moss text-right">Coverage</div>
+<div class="col-span-2 text-label-sm font-label-sm text-quiet-moss text-right">Status</div>
+</div>
+<div class="grid grid-cols-12 gap-0 px-4 py-3 items-center hover:bg-paper-canvas transition-colors group cursor-default border-b border-structural-line">
+<div class="col-span-6 text-body-md font-body-md flex items-center gap-2">
+                                Desktop Primary <span class="material-symbols-outlined text-[16px] text-quiet-moss">desktop_windows</span>
+</div>
+<div class="col-span-4 text-data-mono font-data-mono text-right text-warning-ochre">84%</div>
+<div class="col-span-2 flex justify-end items-center gap-2">
+<span class="flex items-center gap-1 text-[11px] font-label-sm text-warning-ochre border border-structural-line px-1.5 py-0.5 rounded bg-clean-surface">
+<span class="w-1.5 h-1.5 rounded-full bg-warning-ochre"></span> Partial
+                                </span>
+<button class="text-label-sm font-label-sm text-copper-signal opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">policy</span>
+                                    Evidence
+                                </button>
+</div>
+</div>
+<div class="px-4 py-3 bg-surface-container-low flex justify-between items-center">
+<p class="text-label-sm font-label-sm text-charcoal-ink">Crawl budget exhausted before complete discovery.</p>
+<button class="text-label-sm font-label-sm text-copper-signal underline decoration-1 underline-offset-2">Resolve source</button>
+</div>
+</div>
+</section>
+<!-- Keyword Visibility -->
+<section class="mb-12">
+<h3 class="text-headline-sm font-headline-sm mb-4">4. Keyword Visibility</h3>
+<div class="border border-structural-line">
+<div class="grid grid-cols-12 gap-0 border-b border-structural-line bg-paper-canvas px-4 py-2">
+<div class="col-span-6 text-label-sm font-label-sm text-quiet-moss">Market</div>
+<div class="col-span-4 text-label-sm font-label-sm text-quiet-moss text-right">Share of Voice</div>
+<div class="col-span-2 text-label-sm font-label-sm text-quiet-moss text-right">Status</div>
+</div>
+<div class="grid grid-cols-12 gap-0 px-4 py-3 items-center hover:bg-paper-canvas transition-colors group cursor-default border-b border-structural-line">
+<div class="col-span-6 text-body-md font-body-md">US - Core Product Terms</div>
+<div class="col-span-4 text-data-mono font-data-mono text-right text-quiet-moss">14.2%</div>
+<div class="col-span-2 flex justify-end items-center gap-2">
+<span class="flex items-center gap-1 text-[11px] font-label-sm text-quiet-moss border border-structural-line px-1.5 py-0.5 rounded bg-clean-surface">
+<span class="material-symbols-outlined text-[12px]">schedule</span> 4d ago
+                                </span>
+<button class="text-label-sm font-label-sm text-copper-signal opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">policy</span>
+                                    Evidence
+                                </button>
+</div>
+</div>
+<div class="px-4 py-3 bg-surface-container-low flex justify-between items-center">
+<p class="text-label-sm font-label-sm text-charcoal-ink">Data is stale. Last sync was 4 days ago.</p>
+<button class="text-label-sm font-label-sm text-copper-signal underline decoration-1 underline-offset-2">Sync Now</button>
+</div>
+</div>
+</section>
+<!-- Recommended Work -->
+<section>
+<h3 class="text-headline-sm font-headline-sm mb-4">5. Recommended Work</h3>
+<div class="border border-structural-line">
+<div class="grid grid-cols-12 gap-4 border-b border-structural-line bg-paper-canvas px-4 py-2">
+<div class="col-span-5 text-label-sm font-label-sm text-quiet-moss">Finding</div>
+<div class="col-span-2 text-label-sm font-label-sm text-quiet-moss">Severity</div>
+<div class="col-span-2 text-label-sm font-label-sm text-quiet-moss">Source</div>
+<div class="col-span-2 text-label-sm font-label-sm text-quiet-moss">Owner</div>
+<div class="col-span-1 text-label-sm font-label-sm text-quiet-moss text-right">Action</div>
+</div>
+<div class="grid grid-cols-12 gap-4 px-4 py-4 items-start hover:bg-paper-canvas transition-colors">
+<div class="col-span-5 text-body-md font-body-md">Missing canonical tags on paginated category archives causing duplicate content signals.</div>
+<div class="col-span-2">
+<span class="inline-block px-2 py-1 bg-surface-container text-error-brick text-label-sm font-label-sm rounded border border-outline-variant">High</span>
+</div>
+<div class="col-span-2 text-label-sm font-label-sm text-quiet-moss">Technical Crawl</div>
+<div class="col-span-2 text-label-sm font-label-sm text-quiet-moss italic">Unassigned</div>
+<div class="col-span-1 flex justify-end">
+<button class="text-copper-signal hover:opacity-80 transition-opacity" title="Create Task">
+<span class="material-symbols-outlined">add_task</span>
+</button>
+</div>
+</div>
+</div>
+</section>
+</main>
+<!-- Evidence Drawer (Active) -->
+<aside class="flex-[2] bg-surface border-l border-structural-line flex flex-col h-full shadow-[-4px_0_12px_rgba(0,0,0,0.02)]">
+<div class="p-4 border-b border-structural-line flex justify-between items-center bg-clean-surface">
+<h3 class="text-headline-sm font-headline-sm flex items-center gap-2">
+<span class="material-symbols-outlined text-copper-signal">policy</span>
+                        Evidence Drawer
+                    </h3>
+<button class="text-quiet-moss hover:text-charcoal-ink transition-colors">
+<span class="material-symbols-outlined">close</span>
+</button>
+</div>
+<div class="p-6 overflow-y-auto flex-1">
+<div class="mb-6">
+<p class="text-label-sm font-label-sm text-quiet-moss uppercase tracking-widest mb-1">Inspecting</p>
+<h4 class="text-headline-md font-headline-md">Total Clicks (42,851)</h4>
+</div>
+<!-- Metadata Grid -->
+<div class="grid grid-cols-2 gap-px bg-structural-line border border-structural-line mb-8">
+<div class="bg-clean-surface p-3">
+<p class="text-label-sm font-label-sm text-quiet-moss mb-1">Source</p>
+<p class="text-body-md font-body-md">Google Search Console</p>
+</div>
+<div class="bg-clean-surface p-3">
+<p class="text-label-sm font-label-sm text-quiet-moss mb-1">Collected</p>
+<p class="text-data-mono font-data-mono">2023-10-24</p>
+</div>
+<div class="bg-clean-surface p-3">
+<p class="text-label-sm font-label-sm text-quiet-moss mb-1">Coverage</p>
+<p class="text-data-mono font-data-mono text-success-green">100%</p>
+</div>
+<div class="bg-clean-surface p-3">
+<p class="text-label-sm font-label-sm text-quiet-moss mb-1">Calculation</p>
+<p class="text-body-md font-body-md">Sum of daily clicks</p>
+</div>
+</div>
+<h5 class="text-label-md font-label-md mb-3 border-b border-structural-line pb-2">Supporting URLs (Top 5)</h5>
+<div class="border border-structural-line">
+<div class="grid grid-cols-12 gap-2 bg-paper-canvas px-3 py-2 border-b border-structural-line">
+<div class="col-span-8 text-label-sm font-label-sm text-quiet-moss">Path</div>
+<div class="col-span-4 text-label-sm font-label-sm text-quiet-moss text-right">Clicks</div>
+</div>
+<div class="grid grid-cols-12 gap-2 px-3 py-2 border-b border-structural-line hover:bg-paper-canvas transition-colors">
+<div class="col-span-8 text-data-mono-sm font-data-mono-sm truncate" title="/products/enterprise">/products/enterprise</div>
+<div class="col-span-4 text-data-mono-sm font-data-mono-sm text-right">12,450</div>
+</div>
+<div class="grid grid-cols-12 gap-2 px-3 py-2 border-b border-structural-line hover:bg-paper-canvas transition-colors">
+<div class="col-span-8 text-data-mono-sm font-data-mono-sm truncate" title="/blog/q3-industry-report">/blog/q3-industry-report</div>
+<div class="col-span-4 text-data-mono-sm font-data-mono-sm text-right">8,102</div>
+</div>
+<div class="grid grid-cols-12 gap-2 px-3 py-2 border-b border-structural-line hover:bg-paper-canvas transition-colors">
+<div class="col-span-8 text-data-mono-sm font-data-mono-sm truncate" title="/pricing">/pricing</div>
+<div class="col-span-4 text-data-mono-sm font-data-mono-sm text-right">5,930</div>
+</div>
+<div class="grid grid-cols-12 gap-2 px-3 py-2 border-b border-structural-line hover:bg-paper-canvas transition-colors">
+<div class="col-span-8 text-data-mono-sm font-data-mono-sm truncate" title="/">/</div>
+<div class="col-span-4 text-data-mono-sm font-data-mono-sm text-right">4,200</div>
+</div>
+<div class="grid grid-cols-12 gap-2 px-3 py-2 hover:bg-paper-canvas transition-colors">
+<div class="col-span-8 text-data-mono-sm font-data-mono-sm truncate" title="/features/analytics">/features/analytics</div>
+<div class="col-span-4 text-data-mono-sm font-data-mono-sm text-right">3,890</div>
+</div>
+</div>
+<div class="mt-4 flex justify-end">
+<button class="text-label-sm font-label-sm text-copper-signal flex items-center gap-1 hover:opacity-80">
+                            View full dataset <span class="material-symbols-outlined text-[16px]">open_in_new</span>
+</button>
+</div>
+</div>
+</aside>
+</div>
+</div>
+</body></html>

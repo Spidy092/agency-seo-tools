@@ -9,7 +9,7 @@
                                     <div class="pdh-sub" id="pdProjectSub"></div>
                                 </div>
                                 <div class="pdh-controls">
-                                    <select id="pdProjectSelect"><option value="">Loading projects…</option></select>
+                                    <select id="pdProjectSelect" aria-label="Dashboard project"><option value="">Loading projects…</option></select>
                                     <button class="btn btn-sm btn-outline" id="pdRefreshBtn" title="Refresh dashboard data">
                                         <i class="fas fa-rotate-right"></i> Refresh
                                     </button>
@@ -76,7 +76,7 @@
                                 <div class="pd-stat-icon teal"><i class="fas fa-magnifying-glass-chart"></i></div>
                                 <div class="pd-stat-info">
                                     <h3 id="pdStatGscClicks">—</h3>
-                                    <p>GSC clicks</p>
+                                    <p>Sampled GSC clicks</p>
                                 </div>
                             </div>
                             <div class="pd-stat">
@@ -88,6 +88,21 @@
                             </div>
                         </div>
 
+                        <section class="card" aria-labelledby="pdEvidenceHeading">
+                            <div class="card-header"><h3 id="pdEvidenceHeading">Metric evidence</h3></div>
+                            <div class="card-body">
+                                <ul id="pdEvidenceList"></ul>
+                                <div class="ed-project-handoffs">
+                                    <button type="button" class="btn btn-outline" data-page="technical">Review audit findings</button>
+                                    <button type="button" class="btn btn-outline" data-page="onpage">Review on-page SEO</button>
+                                    <button type="button" class="btn btn-outline" data-page="page-speed">Check PageSpeed</button>
+                                    <button type="button" class="btn btn-outline" data-page="tasks">Open project tasks</button>
+                                    <button type="button" class="btn btn-outline" data-page="seo-performance">Review search performance</button>
+                                    <button type="button" class="btn btn-primary" data-page="reports">Draft client report</button>
+                                </div>
+                            </div>
+                        </section>
+
                         <div class="card pd-gsc-card" id="pdGscCard">
                             <div class="card-header">
                                 <h3><i class="fas fa-magnifying-glass-chart"></i> GSC Performance</h3>
@@ -97,6 +112,26 @@
                                 </div>
                             </div>
                             <div class="card-body" id="pdGscBlock"></div>
+                        </div>
+
+                        <!-- High-CTR Quick Wins Opportunities -->
+                        <div class="card pd-quick-wins-card" id="pdQuickWinsCard">
+                            <div class="card-header">
+                                <div style="display:flex;align-items:center;gap:10px;">
+                                    <div class="pd-stat-icon orange" style="width:32px;height:32px;font-size:13px;border-radius:8px;margin:0;"><i class="fas fa-bolt"></i></div>
+                                    <div>
+                                        <h3 style="margin:0;font-size:1.1rem;display:flex;align-items:center;gap:8px;">
+                                            🎯 High-CTR Quick-Win Opportunities
+                                            <span class="badge badge-success" id="pdQuickWinsCountBadge" style="font-size:0.75rem;padding:2px 8px;">0 Opportunities</span>
+                                        </h3>
+                                        <span class="header-hint">Keywords on positions 4–20 with high search impressions — small CTR/rank gains yield immediate traffic spikes</span>
+                                    </div>
+                                </div>
+                                <button class="btn btn-sm btn-outline" id="pdRefreshQuickWinsBtn"><i class="fas fa-rotate-right"></i> Refresh Opportunities</button>
+                            </div>
+                            <div class="card-body pd-table-wrap" id="pdQuickWinsBlock">
+                                <div class="pd-empty-block"><i class="fas fa-spinner fa-spin"></i> Analyzing search performance opportunities…</div>
+                            </div>
                         </div>
 
                         <!-- Movement strip -->
@@ -147,6 +182,32 @@
                                     <span class="header-hint">Domains outranking you on the most project keywords</span>
                                 </div>
                                 <div class="card-body" id="pdCompetitorsList"></div>
+                            </div>
+                        </div>
+
+                        <!-- Competitor Keyword & Content Gap Matrix -->
+                        <div class="card pd-competitor-gap-card" id="pdCompetitorGapCard">
+                            <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+                                <div style="display:flex;align-items:center;gap:10px;">
+                                    <div class="pd-stat-icon teal" style="width:32px;height:32px;font-size:13px;border-radius:8px;margin:0;"><i class="fas fa-chess-knight"></i></div>
+                                    <div>
+                                        <h3 style="margin:0;font-size:1.1rem;display:flex;align-items:center;gap:8px;">
+                                            ⚔️ Competitor Keyword & Content Gap Matrix
+                                            <span class="badge badge-primary" id="pdGapTotalBadge" style="font-size:0.75rem;padding:2px 8px;">0 Terms</span>
+                                        </h3>
+                                        <span class="header-hint">Head-to-head ranking comparisons against tracked competitors with gap-closing actions</span>
+                                    </div>
+                                </div>
+                                <div class="pd-gap-filter-pills" id="pdGapFilterPills">
+                                    <button class="pd-pill active" data-gap-filter="all">All (<span id="pdGapAllCount">0</span>)</button>
+                                    <button class="pd-pill" data-gap-filter="missing">Missing (<span id="pdGapMissingCount">0</span>)</button>
+                                    <button class="pd-pill" data-gap-filter="weak">Weak (<span id="pdGapWeakCount">0</span>)</button>
+                                    <button class="pd-pill" data-gap-filter="opportunity">Opportunities (<span id="pdGapOppCount">0</span>)</button>
+                                    <button class="pd-pill" data-gap-filter="winning">Winning (<span id="pdGapWinCount">0</span>)</button>
+                                </div>
+                            </div>
+                            <div class="card-body pd-table-wrap" id="pdCompetitorGapBlock">
+                                <div class="pd-empty-block"><i class="fas fa-spinner fa-spin"></i> Loading competitor gap matrix…</div>
                             </div>
                         </div>
 
